@@ -419,13 +419,13 @@
         '<button class="choice need" data-action="have" data-id="' + esc(r.id) + '" data-v="no" aria-pressed="' + (r.haveCover === false) + '">No, I need one</button></div></fieldset>' : '') +
       '<div><h2 class="rec-title">' + esc(r.title || 'Untitled') + '</h2><div class="rec-artist">' + esc(r.artist) + '</div><div class="rec-meta">' + esc(meta) + '</div></div>' +
       (r.importStatus === 'notFound' ? '<p class="check-note">This came from your list but wasn’t found online for sure. Press “Edit all the details”, then “Find this record online”.</p>' : '') +
-      '<button class="btn blue-line tall" data-action="edit" data-id="' + esc(r.id) + '">' + icon.pencil + 'Edit all the details</button>' +
+      '<button class="btn green-line tall" data-action="edit" data-id="' + esc(r.id) + '">' + icon.pencil + 'Edit all the details</button>' +
       (inCollection ? '<fieldset class="box"><legend>What shape is the record in?</legend><div class="choice-grid">' +
         COND.map(c => '<button class="choice" data-action="condition" data-id="' + esc(r.id) + '" data-v="' + c.id + '" aria-pressed="' + ((r.condition || 'vgp') === c.id) + '">' + c.label + '</button>').join('') +
         '</div></fieldset>' : '') +
       valueBox(r) +
       (inCollection ? '' : '<button class="btn yellow tall" data-action="got-it" data-id="' + esc(r.id) + '">' + icon.check + 'I got it! Move to my records</button>') +
-      '<button class="btn blue-line tall" data-action="speak" data-id="' + esc(r.id) + '">' + icon.speaker + '<span id="speak-label">Read it to me</span></button>' +
+      '<button class="btn green-line tall" data-action="speak" data-id="' + esc(r.id) + '">' + icon.speaker + '<span id="speak-label">Read it to me</span></button>' +
       songsHtml(r) + creditsHtml(r) +
       '<div class="notes-box"><h2>My notes</h2>' +
       '<div class="field"><label for="paid">What I paid</label><input id="paid" class="input" data-field="paid" data-id="' + esc(r.id) + '" value="' + esc(r.paid) + '" placeholder="For example: $4 at a yard sale"></div>' +
@@ -706,7 +706,7 @@
       '<section class="edit-covers" id="e-covers">' + editCoversHtml(r) + '</section>' +
       '<div class="edit-main">' +
       '<section class="edit-section"><div class="row" style="justify-content:space-between"><h2>About the record</h2>' +
-      '<button class="btn blue-line" type="button" data-action="edit-find-online">' + icon.search + (r.mbid ? 'Look it up again online' : 'Find this record online') + '</button></div>' +
+      '<button class="btn green-line" type="button" data-action="edit-find-online">' + icon.search + (r.mbid ? 'Look it up again online' : 'Find this record online') + '</button></div>' +
       (r.importStatus === 'notFound' ? '<p class="check-note">This record came from your list but wasn’t found online automatically. Check the name and artist, then press “Find this record online”.</p>' : '') +
       '<div class="fields">' +
       field('title', 'Album name', r.title, 'For example: Elvis', true) + field('artist', 'Artist or band', r.artist, 'For example: Elvis Presley', true) +
@@ -1014,7 +1014,7 @@
     const wish = S.records.filter(r => r.list === 'wish').length;
     main.innerHTML =
       '<div class="page-head"><div><h1>Value report</h1><div class="sub">Prepared ' + esc(dateText(new Date().toISOString())) + '</div></div>' +
-      '<div class="row no-print">' + (S.settings.hasDiscogs ? '<button class="btn blue-line" data-action="update-all" id="update-all">' + icon.refresh + (S.updating ? 'Stop checking' : 'Update all values') + '</button>' : '') +
+      '<div class="row no-print">' + (S.settings.hasDiscogs ? '<button class="btn green-line" data-action="update-all" id="update-all">' + icon.refresh + (S.updating ? 'Stop checking' : 'Update all values') + '</button>' : '') +
       '<button class="btn primary" data-action="print">Print</button><button class="btn" data-action="pdf">Save as PDF</button>' +
       '<button class="btn" data-action="csv">Save as a spreadsheet</button></div></div>' +
       '<div class="stats"><div class="stat"><div class="n">' + rs.length + '</div><div class="l">records</div></div>' +
@@ -1057,7 +1057,7 @@
       '<ol style="margin:0;padding-left:1.4rem;font-size:1.05rem"><li>Make a free account at Discogs.</li><li>Open <a class="link" href="#" data-action="open" data-url="https://www.discogs.com/settings/developers">Discogs › Settings › Developers</a> and press <strong>Generate new token</strong>.</li><li>Copy the token and paste it below.</li></ol>' +
       '<form data-form="discogs" class="row"><label for="dkey" hidden>Discogs token</label><input id="dkey" type="password" class="input" style="flex:1 1 18rem" placeholder="' + (s.hasDiscogs ? 'Saved. Paste a new one to replace it.' : 'Paste your Discogs token here') + '" autocomplete="off">' +
       '<button class="btn primary" type="submit">Save</button>' + (s.hasDiscogs ? '<button class="btn" type="button" data-action="clear-key" data-id="discogsToken">Remove</button>' : '') + '</form>' +
-      (s.hasDiscogs ? '<div class="row"><button class="btn blue-line" data-action="test-discogs">' + icon.check + 'Test my Discogs key</button></div><div id="dtest" aria-live="polite"></div>' : '') +
+      (s.hasDiscogs ? '<div class="row"><button class="btn green-line" data-action="test-discogs">' + icon.check + 'Test my Discogs key</button></div><div id="dtest" aria-live="polite"></div>' : '') +
       '<p class="muted">For a value that matches each record’s condition, Discogs also asks you to fill in <a class="link" href="#" data-action="open" data-url="https://www.discogs.com/settings/seller">Seller Settings</a> once (you never have to sell anything). Until then, the app shows the cheapest copy for sale.</p></section>' +
 
       '<p class="small muted">The key is kept on this computer only, locked with Windows’ own protection, and is never put in backups.</p>' +
