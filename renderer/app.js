@@ -615,7 +615,7 @@
       (m ? '<div class="big">' + esc(money(m.amount)) + (on.sleeve === 'notFound' ? ' <span class="qual">record only</span>' : on.sleeve === 'included' ? ' <span class="qual">with picture sleeve</span>' : '') + '</div>'
         : '<div class="big none">Not yet valued</div><p class="basis">' + esc(why) + '</p>') +
       '<div class="found-row" aria-label="What was found online">' + found(!!m, m ? 'Record price found' : 'No record price found') +
-      (r.list === 'wish' ? '' : r.haveCover === true ? found(on && on.sleeve === 'included', on && on.sleeve === 'included' ? 'Picture sleeve included' : 'No picture sleeve price found') : '') + '</div>' +
+      (r.list === 'wish' ? '' : r.haveCover === true ? (on && on.sleeve === 'unchecked' ? '<span class="found maybe">? Picture sleeve not checked yet</span>' : found(on && on.sleeve === 'included', on && on.sleeve === 'included' ? 'Picture sleeve included' : 'No picture sleeve price found')) : '') + '</div>' +
       (m ? '<dl class="val-lines"><dt>Record</dt><dd>' + esc(money(m.amount)) + ' · ' + esc(m.basis) + '</dd>' +
         (r.list === 'wish' ? '' : '<dt>Picture sleeve</dt><dd><strong>' + esc(st[1]) + '.</strong> ' + esc(st[2]) + '</dd>') + '</dl>' : '') +
       (p.checkedAt ? '<div class="meta"><span>Source: Discogs</span><span>Checked ' + esc(dateText(p.checkedAt)) + ' (' + esc(ago(p.checkedAt)) + ')</span></div>' : '') +

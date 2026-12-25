@@ -105,7 +105,7 @@ const assert = require('assert');
   R.sleeveCounted = await page.textContent('#counted');
   assert.ok(R.sleeveCounted.includes('$59') && R.sleeveCounted.includes('old program'), 'online record price + old sleeve value');
   R.sleeveFound = await page.textContent('#valuation .found-row');
-  assert.ok(R.sleeveFound.includes('No picture sleeve price found'));
+  assert.ok(R.sleeveFound.includes('Picture sleeve not checked yet'));
     R.firstPic = await page.textContent('#pics .cap .badge');
   assert.ok(R.firstPic.includes('Your photo'), 'his photo is shown first');
   R.thumbs = await page.$$eval('#pics .thumb span', t => t.map(x => x.textContent));
