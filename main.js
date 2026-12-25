@@ -38,7 +38,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 900, minHeight: 640,
     title: 'Killion\'s Record Shelf',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F3EB',
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     show: false,
     webPreferences: {
