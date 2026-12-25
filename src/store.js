@@ -285,7 +285,7 @@ class Store {
 const STR = ['id', 'list', 'title', 'artist', 'year', 'label', 'catno', 'barcode', 'country', 'format', 'mbid', 'rgid',
   'discogsId', 'coverFront', 'coverBack', 'userPhoto', 'coverSource', 'condition', 'sleeveCondition', 'notes', 'paid', 'myValue',
   'importStatus', 'addedAt', 'memWhere', 'memWho', 'memories', 'pressing', 'valueTriedAt', 'valueTriedNote', 'backSource',
-  'chart', 'chartPeak', 'musicType', 'oldCondition', 'oldSleeveCondition', 'oldValue', 'oldNotes', 'notesParsed'];
+  'chart', 'chartPeak', 'musicType', 'oldCondition', 'oldSleeveCondition', 'oldValue', 'oldNotes', 'notesParsed', 'coverTriedAt'];
 
 // Every picture file a record uses: reference artwork, its back, and the owner's own photos.
 function pictureFiles(r) {

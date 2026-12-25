@@ -47,6 +47,7 @@ async function getJSON(url, opts = {}, http = request) {
   if (r.status < 200 || r.status >= 300) {
     const err = new Error('Lookup failed (' + r.status + ')');
     err.status = r.status;
+    err.retryAfter = Number(r.headers && r.headers['retry-after']) || 0;
     try { err.detail = JSON.parse(r.body.toString('utf8')); } catch (e) { /* not json */ }
     throw err;
   }
@@ -74,14 +75,19 @@ const discogsQueue = pacer(1050);
 let PACE = true; // tests switch pacing off
 function setPacing(on) { PACE = on; }
 
-// If a service says it is busy (429/503), wait a little and try once more.
+// If a service says it is busy (429, 502, 503, 504) or the connection drops for a moment, wait and try again,
+// a little longer each time (and as long as the service asks for), before giving up on this request.
+const isBusy = e => [429, 502, 503, 504].includes(e.status);
+const isBlip = e => !e.status && /ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|socket hang up|took too long/i.test(e.message || '');
 async function politeGet(queue, url, opts, http) {
   const go = () => getJSON(url, opts, http);
-  try { return PACE ? await queue(go) : await go(); }
-  catch (e) {
-    if (e.status !== 429 && e.status !== 503) throw e;
-    if (PACE) await sleep(e.status === 429 ? 15000 : 3000);
-    return PACE ? queue(go) : go();
+  const tries = PACE ? 4 : 2;
+  for (let attempt = 1; ; attempt++) {
+    try { return PACE ? await queue(go) : await go(); }
+    catch (e) {
+      if (!(isBusy(e) || isBlip(e)) || attempt >= tries) throw e;
+      if (PACE) await sleep(Math.max((e.retryAfter || 0) * 1000, e.status === 429 ? 20000 * attempt : 4000 * attempt));
+    }
   }
 }
 const mbGet = (pathAndQuery, http) => politeGet(mbQueue, MB + pathAndQuery, {}, http);

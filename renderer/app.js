@@ -253,7 +253,7 @@
     } catch (e) { fail('Your records could not be opened: ' + e.message); }
     applyTextSize();
     go('collection', { force: true });
-    if (S.settings.autoLookup !== false) setTimeout(() => bgLoop(), 6000);
+    if (S.settings.autoLookup !== false || S.settings.autoCovers !== false) setTimeout(() => bgLoop(), 6000);
     if (S.settings.backupStatus && S.settings.backupStatus.error) {
       fail('The last backup file could not be saved: ' + S.settings.backupStatus.error + ' Check the backup folder in Settings.', { key: 'backup', act: () => go('settings'), actLabel: 'Open Settings' });
     }
@@ -1161,9 +1161,35 @@
   // on an error: it waits (longer each time) and tries again, so nothing is lost and nothing piles up.
   const BG = { running: false, paused: false, manual: false, found: 0, notFound: 0, current: '', tries: new Map(), skip: new Set(), fails: 0, waitUntil: 0, lastUser: 0, error: '' };
   const sleep = ms => new Promise(res => setTimeout(res, ms));
-  const bgAllowed = () => !BG.paused && (S.settings.autoLookup !== false || BG.manual);
+  const lookupOn = () => S.settings.autoLookup !== false || BG.manual;
+  const coversOn = () => S.settings.autoCovers !== false || BG.manual;
+  const bgAllowed = () => !BG.paused && (lookupOn() || coversOn());
   const userLookup = () => { BG.lastUser = Date.now(); };
-  const bgNext = () => S.records.find(r => r.importStatus === 'pending' && !BG.skip.has(r.id) && !(S.edit && S.edit.rec.id === r.id));
+  const editing = r => S.edit && S.edit.rec.id === r.id;
+  // A record that can have its sleeve pictures found: none found yet, and something exact to go on
+  // (a match in the music database, or with the Discogs key a catalog number, barcode or Discogs number),
+  // so a record never gets the wrong picture. Records tried without luck are tried again after a month.
+  const MONTH = 30 * 86400000;
+  const needsCover = r => !r.coverFront && r.importStatus !== 'pending' && !BG.skip.has(r.id) && !editing(r) &&
+    (r.mbid || (S.settings.hasDiscogs && (r.discogsId || r.catno || r.barcode))) && (!r.coverTriedAt || Date.now() - Date.parse(r.coverTriedAt) > MONTH);
+  const pendingLeft = () => S.records.filter(r => r.importStatus === 'pending').length;
+  const coversLeft = () => S.records.filter(needsCover).length;
+  function bgNext() {
+    if (lookupOn()) { const r = S.records.find(x => x.importStatus === 'pending' && !BG.skip.has(x.id) && !editing(x)); if (r) return { rec: r, kind: 'lookup' }; }
+    if (coversOn()) { const r = S.records.find(needsCover); if (r) return { rec: r, kind: 'cover' }; }
+    return null;
+  }
+  // Second job: sleeve pictures for records that have none. They go behind his own photos, never in place of them.
+  async function addCover(rec) {
+    const c = await api.fetchCover(rec);
+    const cur = byId(rec.id) || rec;
+    const upd = { coverTriedAt: new Date().toISOString() };
+    if (c && c.coverFront && !cur.coverFront) upd.coverFront = c.coverFront;
+    if (c && c.coverBack && !cur.coverBack) upd.coverBack = c.coverBack;
+    if (c && c.discogsId && !cur.discogsId) upd.discogsId = c.discogsId;
+    await saveRec({ ...cur, ...upd });
+    return !!upd.coverFront;
+  }
   function startBackground(manual) {
     BG.paused = false;
     if (manual) BG.manual = true;
@@ -1179,20 +1205,30 @@
         // give way to him first
         while (bgAllowed() && (S.view === 'add' || Date.now() - BG.lastUser < 8000 || (S.valJob && !S.valJob.done) || Date.now() < BG.waitUntil)) { bgStatus(); await sleep(1500); }
         if (!bgAllowed()) break;
-        const rec = bgNext();
-        if (!rec) break;
+        const next = bgNext();
+        if (!next) break;
+        const rec = next.rec;
+        BG.kind = next.kind;
         BG.current = [rec.artist, rec.title].filter(Boolean).join(' – ');
         bgStatus();
         try {
-          const ok = await lookupImported(rec, !!S.settings.hasDiscogs && S.settings.autoValues !== false);
+          const ok = next.kind === 'cover' ? await addCover(rec) : await lookupImported(rec, !!S.settings.hasDiscogs && S.settings.autoValues !== false);
           ok ? BG.found++ : BG.notFound++;
           BG.fails = 0; BG.error = '';
         } catch (e) {
-          BG.fails++; BG.error = e.message;
+          BG.error = e.message;
           const t = (BG.tries.get(rec.id) || 0) + 1;
           BG.tries.set(rec.id, t);
-          if (t >= 3) BG.skip.add(rec.id); // tried three times: leave it until the program is opened again
-          BG.waitUntil = Date.now() + Math.min(10 * 60000, 20000 * Math.pow(2, BG.fails - 1));
+          if (/busy|internet|reach|took too long|slow down/i.test(e.message)) {
+            // the site asked us to slow down, or the connection dropped: everything waits a while, longer each time
+            BG.fails++;
+            if (t >= 3) BG.skip.add(rec.id); // leave this one until the program is opened again
+            BG.waitUntil = Date.now() + Math.min(10 * 60000, 30000 * Math.pow(2, BG.fails - 1));
+          } else if (t >= 2) {
+            // a problem with just this record: keep what the list said, mark it to check, and carry on
+            if (next.kind === 'lookup') { const cur = byId(rec.id) || rec; try { await saveRec({ ...cur, importStatus: 'notFound' }); } catch (x) { BG.skip.add(rec.id); } }
+            else BG.skip.add(rec.id);
+          }
         }
         BG.current = '';
         bgStatus();
@@ -1201,20 +1237,24 @@
     } finally {
       BG.running = false;
       if (!bgNext()) BG.manual = false;
+      BG.kind = '';
       bgStatus();
     }
   }
   function bgBannerHtml() {
-    const left = S.records.filter(r => r.importStatus === 'pending').length;
+    const pend = lookupOn() ? pendingLeft() : 0, cov = coversOn() ? coversLeft() : 0;
+    const left = pend || cov;
     if (!left) return '';
+    const what = pend ? 'Looking up records in the background, one at a time:' : 'Adding sleeve pictures found online, one record at a time:';
     const waiting = BG.running && Date.now() < BG.waitUntil;
     let text, button;
     if (BG.running && !BG.paused) {
-      text = waiting ? 'The music database couldn’t be reached just now, so the look-ups will try again at ' + new Date(BG.waitUntil).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '. ' + plural(left, 'record') + ' left.'
-        : '<strong>Looking up records in the background, one at a time:</strong> ' + plural(left, 'record') + ' left.' + (BG.current ? ' Now: ' + esc(BG.current) : (S.view === 'add' || Date.now() - BG.lastUser < 8000 ? ' (waiting while you look something up)' : ''));
+      text = waiting ? (BG.fails < 3 ? '<strong>' + what + '</strong> ' + plural(left, 'record') + ' left. Pausing for a moment, because ' + (/internet|reach/i.test(BG.error) ? 'the internet connection dropped.' : 'the site asked us to slow down.')
+          : 'The record websites aren’t answering well right now (' + esc(BG.error) + '), so the look-ups will try again at ' + new Date(BG.waitUntil).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '. ' + plural(left, 'record') + ' left. Nothing is lost.')
+        : '<strong>' + what + '</strong> ' + plural(left, 'record') + ' left.' + (BG.current ? ' Now: ' + esc(BG.current) : (S.view === 'add' || Date.now() - BG.lastUser < 8000 ? ' (waiting while you look something up)' : ''));
       button = btn({ action: 'bg-pause', label: 'Pause', cls: 'small' });
     } else {
-      text = '<strong>' + plural(left, 'record') + '</strong> ' + (left === 1 ? 'hasn’t' : 'haven’t') + ' been looked up online yet.' + (BG.paused ? ' Looking up is paused.' : '');
+      text = '<strong>' + plural(left, 'record') + '</strong> ' + (pend ? (left === 1 ? 'hasn’t' : 'haven’t') + ' been looked up online yet.' : (left === 1 ? 'has' : 'have') + ' no sleeve picture yet.') + (BG.paused ? ' Looking up is paused.' : '');
       button = btn({ action: 'bg-start', label: 'Look them up now', icon: 'refresh', cls: 'gold small' });
     }
     return '<span class="disc mini' + (BG.running && !waiting ? '' : ' still') + '" aria-hidden="true"></span><span class="grow">' + text + '</span>' + button;
@@ -1251,7 +1291,10 @@
       if (c && c.coverBack && !r.coverBack) upd.coverBack = c.coverBack;
       if (c && c.discogsId && !look.discogsId) upd.discogsId = c.discogsId;
     }
-    if (withValues && exact) Object.assign(upd, mergePrices(look, await api.prices({ ...look, ...upd })));
+    if (withValues && exact) {
+      try { Object.assign(upd, mergePrices(look, await api.prices({ ...look, ...upd }))); }
+      catch (e) { BG.valueSkipped = (BG.valueSkipped || 0) + 1; } // the value can be checked later; the songs and pictures are kept
+    }
     upd.importStatus = best ? '' : 'notFound';
     const cur = byId(rec.id) || rec; // the latest copy, in case it changed meanwhile
     await saveRec({ ...cur, ...upd });
@@ -1274,6 +1317,8 @@
       '<p>Records brought in from a list are looked up one at a time in the background, for their songs and sleeve pictures. It waits whenever you are looking something up yourself, and carries on where it left off the next time the program opens. Your own photos, values and notes are never replaced.</p>' +
       '<div class="label">Look up imported records automatically</div>' +
       choices({ label: 'Look up imported records automatically', action: 'auto-lookup', value: s.autoLookup === false ? 'off' : 'on', cols: 2, options: [{ v: 'on', label: 'Yes, in the background' }, { v: 'off', label: 'No, only when I ask' }] }) +
+      '<div class="label">Add sleeve pictures found online to records that have none</div>' +
+      choices({ label: 'Add sleeve pictures automatically', action: 'auto-covers', value: s.autoCovers === false ? 'off' : 'on', cols: 2, options: [{ v: 'on', label: 'Yes, behind my own photos' }, { v: 'off', label: 'No, only when I ask' }] }) +
       '<div class="label">Also check each record’s value on Discogs</div>' +
       choices({ label: 'Also check values', action: 'auto-values', value: s.autoValues === false ? 'off' : 'on', cols: 2, options: [{ v: 'on', label: 'Yes' + (s.hasDiscogs ? '' : ' (needs the Discogs key)') }, { v: 'off', label: 'No' }] }) +
       '<div class="banner bg-banner" hidden></div></section>' +
@@ -1500,9 +1545,10 @@
     'imp-reset': () => { S.imp = freshImp(); renderImport(); },
     'imp-list': el => { S.imp.list = el.dataset.v; el.parentElement.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(b === el))); },
     'imp-start': () => startImport(),
-    'bg-start': () => { if (!S.records.some(r => r.importStatus === 'pending')) { toast('Nothing left to look up.'); return; } startBackground(true); toast('Looking them up, one at a time'); },
+    'bg-start': () => { if (!pendingLeft() && !S.records.some(needsCover)) { toast('Nothing left to look up.'); return; } startBackground(true); toast('Looking them up, one at a time'); },
     'bg-pause': () => { BG.paused = true; BG.manual = false; bgStatus(); toast('Paused. Press “Look them up now” to carry on.'); },
     'auto-lookup': async el => { await saveSetting({ autoLookup: el.dataset.v === 'on' }); if (el.dataset.v === 'on') startBackground(false); else { BG.manual = false; bgStatus(); } renderSettings(); },
+    'auto-covers': async el => { await saveSetting({ autoCovers: el.dataset.v === 'on' }); if (el.dataset.v === 'on') startBackground(false); else bgStatus(); renderSettings(); },
     'auto-values': async el => { await saveSetting({ autoValues: el.dataset.v === 'on' }); renderSettings(); },
     // settings
     'text-size': el => setTextSize(Number(el.dataset.v)),

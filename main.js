@@ -170,7 +170,10 @@ function friendly(e) {
 function handle(channel, fn) {
   ipcMain.handle(channel, async (_e, ...args) => {
     try { return { ok: true, value: await fn(...args) }; }
-    catch (e) { return { ok: false, error: friendly(e) }; }
+    catch (e) {
+      if (/^lookup:/.test(channel)) { try { log(channel + ' failed: ' + (e.status ? e.status + ' ' : '') + e.message); } catch (x) { /* never mind */ } }
+      return { ok: false, error: friendly(e) };
+    }
   });
 }
 

@@ -13,7 +13,7 @@ Version 2 is designed for an 80-year-old collector: large Atkinson Hyperlegible 
 - **Safety**: removing a record can be undone for 30 days; a copy of the record list is kept inside the program each day (two weeks); and an **automatic daily backup file (.zip)** with all pictures goes to a folder you choose on the computer. Restoring always keeps a safety copy first. Problems stay on screen until closed.
 - **Only his kind of record**: in Settings choose 7-inch singles (45s), 12-inch LPs, 12-inch singles, 10-inch, 78s, any vinyl, or anything.
 - **Import Records** from a CSV (Excel, Google Sheets, Discogs export). Imported records are looked up online in the background, one at a time; it waits while he looks something up himself, retries after a pause if a site is busy, and carries on next time the program opens (Settings → *Looking records up online* turns it off).
-- **Pictures**: his own photos always come first; pictures found online go behind them and never replace them.
+- **Pictures**: his own photos always come first; pictures found online go behind them and never replace them. Records that have no sleeve picture yet get one found online in the background too (Settings → *Add sleeve pictures found online*).
 - **From the old program**: Billboard peak and chart history (shown on cards and the record page, with filters for chart hits, Top 10 and number ones), his old Excellent/Good/Fair grades, picture sleeve condition, type of music and old values are read out of the imported notes into their own fields. **Read it to me** reads a record aloud.
 - Everything is saved on the computer, so it works offline. The internet is only used for look-ups.
 
@@ -34,7 +34,7 @@ To publish a release: on GitHub open **Releases → Draft a new release**, type 
 2. Unzip this folder somewhere, for example `Documents\record-shelf`.
 3. Double-click **`Build-Installer.bat`**.
    The first run downloads the building blocks (a few minutes), runs the self-tests, then builds the installer.
-4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.1.0.exe`**.
+4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.1.1.exe`**.
 
 That one installer works on Windows 8, 8.1, 10 and 11, in both 32-bit and 64-bit versions.
 
@@ -42,7 +42,7 @@ To try the program without installing it, double-click **`Try-Without-Installing
 
 ## 2. Install it on the record collector's computer
 
-Copy `Killions-Record-Shelf-Setup-2.1.0.exe` over (on a USB stick, for example) and double-click it.
+Copy `Killions-Record-Shelf-Setup-2.1.1.exe` over (on a USB stick, for example) and double-click it.
 It installs without asking any questions, puts **Killion's Record Shelf** on the desktop and in the Start menu, and opens it.
 
 **"Windows protected your PC"**: Windows shows this for any program that isn't code-signed. Click **More info** and then **Run anyway**.
