@@ -1229,7 +1229,7 @@
     try {
       const saved = await api.addMany(recs);
       const d = await api.load(); S.records = d.records || S.records;
-      notify('Imported ' + plural(saved.length, 'record') + (skipped ? ' (' + skipped.toLocaleString() + ' were already on the shelf)' : '') + '.' +
+      notify('Imported ' + plural(saved.length, 'record') + (skipped ? ' (' + skipped.toLocaleString() + (skipped === 1 ? ' was' : ' were') + ' already on the shelf)' : '') + '.' +
         (I.lookupNow ? ' They are being looked up online in the background, one at a time. You can keep using the program, or close it and it carries on next time.' : ''), { key: 'imp', sticky: true });
       const list = I.list, now = I.lookupNow;
       S.imp = freshImp();
