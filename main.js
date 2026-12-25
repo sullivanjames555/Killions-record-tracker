@@ -76,7 +76,8 @@ function openSafe(url) {
 app.whenReady().then(() => {
   if (!gotLock) return;
   store = new Store(app.getPath('userData'), crypt());
-  try { store.cleanOrphans(); } catch (e) { /* not important */ }
+  try { store.emptyOldTrash(); store.cleanOrphans(); } catch (e) { /* not important */ }
+  try { store.autoBackup(); } catch (e) { /* a backup problem must never stop the app opening */ }
 
   // Only the webcam is allowed (for photographing covers).
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'media'));
@@ -84,7 +85,46 @@ app.whenReady().then(() => {
 
   registerIpc();
   createWindow();
+  // The daily backup file: a little after opening, then checked every hour while the app is open.
+  setTimeout(() => dailyZipBackup(), 20000);
+  setInterval(() => dailyZipBackup(), 3600000);
 });
+
+// ---------------------------------------------------------------------------
+// Backup files (.zip) to a folder chosen in Settings, ideally on the computer rather than the USB stick.
+let zipping = null;
+function sameDriveAsProgram(dir) {
+  if (!portableDir || !dir) return false;
+  return path.parse(path.resolve(dir)).root.toLowerCase() === path.parse(path.resolve(portableDir)).root.toLowerCase();
+}
+async function runZipBackup() {
+  const dir = store.data.settings.backupDir;
+  if (!dir) throw new Error('Choose a backup folder first.');
+  if (zipping) return zipping;
+  zipping = (async () => {
+    try {
+      const st = await store.zipBackup(dir, Number(store.data.settings.backupKeep) || 5);
+      log('Backup file saved: ' + st.file + ' (' + st.records + ' records, ' + Math.round(st.bytes / 1048576) + ' MB)');
+      return st;
+    } catch (e) {
+      const msg = /ENOENT|EACCES|EPERM|EROFS|ENOSPC/.test(e.code || e.message)
+        ? (e.code === 'ENOSPC' ? 'The backup folder is full.' : 'The backup folder could not be reached. Is the drive plugged in?')
+        : e.message;
+      store.noteBackupError(msg);
+      log('Backup file failed: ' + e.message);
+      throw new Error(msg);
+    } finally { zipping = null; }
+  })();
+  return zipping;
+}
+async function dailyZipBackup() {
+  try {
+    if (!store || !store.data.settings.backupDir || !store.data.records.length) return;
+    const last = store.data.backupStatus && Date.parse(store.data.backupStatus.at || 0);
+    if (last && Date.now() - last < 20 * 3600000) return;
+    await runZipBackup();
+  } catch (e) { /* noted in the backup status; Settings shows it */ }
+}
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { try { if (store) store.flush(); } catch (e) { /* nothing more to do */ } });
 
@@ -97,7 +137,8 @@ function coverUrl(name) {
 }
 
 function withUrls(r) {
-  return { ...r, frontUrl: coverUrl(r.coverFront), backUrl: coverUrl(r.coverBack), photoUrl: coverUrl(r.userPhoto) };
+  return { ...r, frontUrl: coverUrl(r.coverFront), backUrl: coverUrl(r.coverBack), photoUrl: coverUrl(r.userPhoto),
+    photoUrls: (r.photos || []).map(f => ({ name: f, url: coverUrl(f) })) };
 }
 
 function dataUrlToBuffer(dataUrl) {
@@ -160,14 +201,33 @@ async function getPrices(rec) {
 function registerIpc() {
   handle('data:load', () => ({
     records: store.all().map(withUrls),
-    settings: { ...store.publicSettings(), portable: !!portableDir },
+    settings: { ...store.publicSettings(), portable: !!portableDir, backupSameDrive: sameDriveAsProgram(store.data.settings.backupDir) },
     version: app.getVersion()
   }));
 
   // Saves are gathered up and written once a moment later, so looking up thousands of
   // imported records doesn't rewrite the whole file for every single one.
   handle('record:save', rec => { const r = store.upsert(rec, { noSave: true }); store.saveSoon(); return withUrls(r); });
-  handle('record:delete', id => { store.remove(String(id)); return true; });
+  handle('record:delete', id => store.remove(String(id)));
+  handle('record:undoDelete', id => { const r = store.undoRemove(String(id)); return r ? withUrls(r) : null; });
+  handle('backup:autoList', () => store.listAutoBackups());
+  handle('backup:chooseDir', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a folder on this computer for the backup files', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return { dir: r.filePaths[0], sameDrive: sameDriveAsProgram(r.filePaths[0]) };
+  });
+  handle('backup:suggestDir', () => {
+    const dir = path.join(app.getPath('documents'), "Killion's Record Shelf Backups");
+    return { dir, sameDrive: sameDriveAsProgram(dir) };
+  });
+  handle('backup:zipNow', () => runZipBackup());
+  handle('backup:zipRestore', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a backup file', defaultPath: store.data.settings.backupDir || app.getPath('documents'),
+      filters: [{ name: "Killion's Record Shelf backup", extensions: ['zip'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return store.restoreZip(r.filePaths[0]);
+  });
+  handle('backup:autoRestore', file => store.restoreAutoBackup(String(file)));
 
   handle('cover:saveImage', dataUrl => {
     const { buffer, ext } = dataUrlToBuffer(dataUrl);
@@ -252,7 +312,7 @@ function registerIpc() {
   });
 
   handle('backup:make', async () => {
-    const r = await dialog.showOpenDialog(win, { title: 'Choose where to save the backup (a USB stick is ideal)', properties: ['openDirectory', 'createDirectory'] });
+    const r = await dialog.showOpenDialog(win, { title: 'Choose where to save a copy of the collection', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
     return store.backupTo(r.filePaths[0]);
   });
@@ -263,8 +323,9 @@ function registerIpc() {
     return store.restoreFrom(r.filePaths[0]);
   });
 
-  handle('report:pdf', async () => {
-    const r = await dialog.showSaveDialog(win, { title: 'Save the value report', defaultPath: path.join(app.getPath('documents'), 'Record collection value report.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  handle('report:pdf', async name => {
+    const base = String(name || 'Record collection').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim() || 'Record collection';
+    const r = await dialog.showSaveDialog(win, { title: 'Save as a PDF', defaultPath: path.join(app.getPath('documents'), base + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
     if (r.canceled || !r.filePath) return null;
     const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'Letter', margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 } });
     fs.writeFileSync(r.filePath, pdf);

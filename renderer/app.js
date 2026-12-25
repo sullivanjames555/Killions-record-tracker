@@ -1,115 +1,123 @@
 'use strict';
-/* Killion's Record Shelf — the screen.
-   Everything the user sees is built here. Data and internet look-ups go through window.shelf (preload.js). */
+/* Killion's Record Shelf: the screens.
+   Data and internet look-ups go through window.shelf (preload.js); building blocks come from components.js. */
 {
   const api = window.shelf;
-  const main = document.getElementById('main');
+  const UI = window.UI;
+  const { esc, attr, safeUrl, money, dateText, ago, plural, I: icon, btn, field, choices, segmented, loader, stepper, badge, card, more } = UI;
+  const view = document.getElementById('view');
+  const noticesEl = document.getElementById('notices');
+  const navEl = document.getElementById('nav');
   const modalWrap = document.getElementById('modal');
   const toastEl = document.getElementById('toast');
+  const CI = window.CsvImport;
 
+  // ---------------- words used everywhere ----------------
   const COND = [
-    { id: 'nm', label: 'Like new' },
-    { id: 'vgp', label: 'Very good' },
-    { id: 'vg', label: 'Good' },
-    { id: 'g', label: 'Worn' }
+    { v: 'nm', label: 'Like new', grade: 'Near Mint (NM)', desc: 'Plays perfectly and looks almost unplayed.' },
+    { v: 'vgp', label: 'Very good', grade: 'Very Good Plus (VG+)', desc: 'A few light marks. Plays with little or no noise.' },
+    { v: 'vg', label: 'Good', grade: 'Very Good (VG)', desc: 'Clear wear and some surface noise, but plays all the way through.' },
+    { v: 'g', label: 'Worn', grade: 'Good (G) or Fair', desc: 'Heavy wear and noise. May skip in places.' }
   ];
-  const condLabel = id => (COND.find(c => c.id === id) || COND[1]).label;
-  const TEXT_SIZES = { 1: '16px', 2: '18px', 3: '21px' };
+  const SLEEVE_COND = [
+    { v: 'nm', label: 'Like new', desc: 'Crisp, clean and flat.' },
+    { v: 'vgp', label: 'Very good', desc: 'Light wear on the edges or corners.' },
+    { v: 'vg', label: 'Good', desc: 'Creases, small tears or writing.' },
+    { v: 'g', label: 'Worn', desc: 'Large tears, stains or split seams.' }
+  ];
+  const condOf = id => COND.find(c => c.v === id) || COND[1];
+  const condLabel = id => condOf(id).label;
   // Keep in step with TYPES in src/lookup.js
   const RECORD_TYPES = [
     ['7', '7-inch singles (45s)', '7" Vinyl'], ['12lp', '12-inch albums (LPs)', '12" Vinyl'], ['12s', '12-inch singles', '12" Vinyl'],
     ['10', '10-inch records', '10" Vinyl'], ['78', '78s (shellac)', '10" Shellac'], ['vinyl', 'Any vinyl record', 'Vinyl'], ['all', 'Anything (CDs and tapes too)', '']
   ];
   const typeInfo = id => RECORD_TYPES.find(t => t[0] === id) || RECORD_TYPES[5];
+  const FILTERS = [['all', 'All records'], ['have', 'Have the picture sleeve'], ['need', 'Need a picture sleeve'], ['unmarked', 'Picture sleeve not marked yet'],
+    ['novalue', 'Not yet valued'], ['check', 'Need checking (from the import)']];
+  const SORTS = [['artist', 'Artist, A to Z'], ['title', 'Title, A to Z'], ['year', 'Year, oldest first'], ['year-new', 'Year, newest first'],
+    ['value', 'Value, highest first'], ['recent', 'Recently added']];
+  const PAGE = 150;
+  const NAV = [
+    ['add', 'Add a Record', 'plus', 'nav-add'], ['collection', 'My Collection', 'disc'], ['wish', 'Wish List', 'heart'], ['missing', 'Missing Sleeves', 'sleeve'],
+    ['value', 'Collection Value', 'value'], ['import', 'Import Records', 'sheet'], ['settings', 'Settings', 'gear'], ['help', 'Help', 'help']
+  ];
 
   const S = {
-    records: [], settings: {}, version: '',
-    view: 'records', selId: null, filter: 'all', sort: 'recent', q: '', side: 'front', limit: 150,
-    add: freshAdd(), pickTarget: null, imp: freshImp()
+    records: [], settings: {}, version: '', view: 'collection', from: 'collection',
+    br: { collection: freshBr(), wish: freshBr(), missing: freshBr() },
+    edit: null, add: freshAdd(), imp: freshImp(), notices: [], valJob: null, pickTarget: null
   };
-  function freshImp() {
-    return { stage: 'pick', fileName: '', rows: [], hasHeader: true, map: {}, list: 'collection', values: true, skipDupes: true, lookupNow: true, run: null };
-  }
-  function freshAdd() {
-    return { stage: 'start', photo: null, back: null, matches: [], draft: null, msg: '', name: '', code: '', forList: 'collection' };
-  }
+  function freshBr() { return { q: '', filter: 'all', limit: PAGE, sel: null, y: 0 }; }
+  function freshAdd() { return { step: 1, method: 'name', list: 'collection', stage: 'start', q: '', matches: [], pick: null, msg: '', allKinds: false, busy: false }; }
+  function freshImp() { return { stage: 'pick', fileName: '', rows: [], hasHeader: true, map: {}, list: 'collection', values: true, skipDupes: true, lookupNow: true, run: null }; }
 
-  // ---------------- small helpers ----------------
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const safeUrl = u => (/^(file:|https:|data:image\/)/.test(u || '') ? u : '');
-  function money(n) {
-    if (n == null || !isFinite(n)) return '';
-    const whole = n >= 10 || Number.isInteger(n);
-    const opts = { style: 'currency', currency: 'USD', maximumFractionDigits: whole ? 0 : 2, minimumFractionDigits: whole ? 0 : 2 };
-    return new Intl.NumberFormat('en-US', opts).format(n);
-  }
-  // The value to show, best source first: your own value, Discogs' price for the
-  // condition you picked, the cheapest copy of this pressing for sale, the cheapest of any pressing.
-  function valueInfo(r) {
-    if (!r) return null;
-    const mine = parseMoney(r.myValue);
-    if (mine) return { amount: mine, label: 'Your value', source: 'mine' };
-    const p = r.prices;
+  // ---------------- values ----------------
+  function parseMoney(v) { const n = parseFloat(String(v == null ? '' : v).replace(/[$,\s]/g, '')); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; }
+  const hasPrice = p => !!p && ['nm', 'vgp', 'vg', 'g', 'lowest', 'anyLowest'].some(k => p[k] > 0);
+  // The market estimate: Discogs' suggestion for this condition, else the cheapest copy of this pressing for sale,
+  // else the cheapest of any pressing. Nothing is ever made up: no price means "Not yet valued".
+  function market(r) {
+    const p = r && r.prices;
     if (!p) return null;
     const c = r.condition || 'vgp';
-    if (p[c] > 0) return { amount: p[c], label: 'Worth about (' + condLabel(c).toLowerCase() + ')', source: 'cond' };
-    if (p.lowest > 0) return { amount: p.lowest, label: 'Cheapest copy for sale now', source: 'lowest' };
-    if (p.anyLowest > 0) return { amount: p.anyLowest, label: 'Cheapest copy of any version for sale', source: 'any' };
+    if (p[c] > 0) return { amount: p[c], kind: 'cond', basis: 'Discogs’ suggested price for a record in ' + condLabel(c).toLowerCase() + ' condition.' };
+    if (p.lowest > 0) return { amount: p.lowest, kind: 'lowest', basis: 'The cheapest copy of this pressing for sale on Discogs right now (an asking price).' };
+    if (p.anyLowest > 0) return { amount: p.anyLowest, kind: 'any', basis: 'The cheapest copy of any version of this record for sale on Discogs (an asking price, not your exact pressing).' };
     return null;
   }
+  // The amount counted in totals: his own valuation first, then the market estimate.
+  function valueInfo(r) {
+    const mine = parseMoney(r && r.myValue);
+    if (mine) return { amount: mine, source: 'mine', label: 'Your own value' };
+    const m = market(r);
+    return m ? { amount: m.amount, source: 'market', label: 'Estimated market value' } : null;
+  }
   const amountFor = r => { const v = valueInfo(r); return v ? v.amount : null; };
-  function parseMoney(v) { const n = parseFloat(String(v == null ? '' : v).replace(/[$,\s]/g, '')); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; }
-  function valueNotes(r) {
-    const v = valueInfo(r), p = r.prices, note = (p && p.note) || '';
-    const out = [];
-    if (!v) {
-      if (!S.settings.hasDiscogs) out.push('Add your free Discogs key in Settings to see values.');
-      else if (!p) out.push('The value hasn’t been checked yet.');
-      else if (note.includes('noMatch')) out.push('Discogs couldn’t find this record. Check the album name and artist (or add the catalog number), then check again. Or type your own value.');
-      else if (note.includes('noneForSale')) out.push('Nobody has this record for sale on Discogs right now, so there is no price to go by. You can type your own value.');
-      else out.push('No price was found on Discogs.');
-    }
-    if (v && (v.source === 'lowest' || v.source === 'any') && note.includes('needsSeller')) {
-      out.push('For a value that matches the condition, fill in Seller Settings on the Discogs account (see Settings).');
-    }
-    if (p && p.checkedAt && v && v.source !== 'mine') {
-      const n = v.source === 'any' ? p.anyForSale : p.forSale;
-      out.push('From Discogs, checked ' + dateText(p.checkedAt) + (n ? ' · ' + n + ' for sale now' : ''));
-    }
-    return out;
+  // A failed or empty update never wipes a value that was found before.
+  function mergePrices(r, res) {
+    const neu = res && res.prices;
+    if (hasPrice(neu) || !hasPrice(r.prices)) return { prices: neu || r.prices || null, discogsId: (res && res.discogsId) || r.discogsId || '', valueTriedAt: '', valueTriedNote: '' };
+    return { prices: r.prices, discogsId: (res && res.discogsId) || r.discogsId || '', valueTriedAt: new Date().toISOString(), valueTriedNote: (neu && neu.note) || 'noPrice' };
   }
-  function dateText(iso) {
-    const d = new Date(iso);
-    return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  }
-  function toast(msg, bad) {
+
+  // ---------------- messages ----------------
+  function toast(msg) {
     toastEl.textContent = msg;
-    toastEl.classList.toggle('bad', !!bad);
     toastEl.classList.add('show');
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => toastEl.classList.remove('show'), bad ? 6000 : 3200);
+    toast.t = setTimeout(() => toastEl.classList.remove('show'), 3500);
   }
-  const icon = {
-    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-    box: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
-    search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
-    folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>',
-    camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-    speaker: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
-    refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg>',
-    plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
-    pencil: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
-    heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>'
-  };
+  // Notices stay on the screen until they are closed, so nothing important disappears by itself.
+  let noticeN = 0;
+  function notify(text, o = {}) {
+    if (o.key) S.notices = S.notices.filter(n => n.key !== o.key);
+    S.notices.unshift({ id: ++noticeN, text, bad: !!o.bad, sticky: !!(o.bad || o.act || o.sticky), page: S.view, act: o.act || null, actLabel: o.actLabel || '', key: o.key || '' });
+    S.notices = S.notices.slice(0, 4);
+    renderNotices();
+    if (o.bad) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  const fail = (msg, o = {}) => notify(msg, { ...o, bad: true });
+  function renderNotices() {
+    noticesEl.innerHTML = S.notices.map(n => '<div class="notice' + (n.bad ? ' bad' : '') + '"' + (n.bad ? ' role="alert"' : '') + '>' +
+      '<span class="ico" aria-hidden="true">' + (n.bad ? '!' : '✓') + '</span><span class="grow">' + esc(n.text) + '</span>' +
+      (n.act ? btn({ action: 'notice-act', data: { id: n.id }, label: n.actLabel, icon: n.key.startsWith('undo') ? 'undo' : '', cls: 'primary small' }) : '') +
+      btn({ action: 'notice-close', data: { id: n.id }, label: 'Close', cls: 'quiet small' }) + '</div>').join('');
+  }
 
-  // ---------------- modal dialogs (built in, large print) ----------------
-  function modal(html, opts = {}) {
+  // ---------------- dialogs ----------------
+  function modal(html, o = {}) {
     return new Promise(resolve => {
-      modalWrap.innerHTML = '<div class="modal' + (opts.wide ? ' wide' : '') + '" role="dialog" aria-modal="true">' + html + '</div>';
+      const back = document.activeElement;
+      modalWrap.innerHTML = '<div class="modal' + (o.cls ? ' ' + o.cls : '') + '" role="dialog" aria-modal="true" aria-label="' + attr(o.label || 'Message') + '">' + html + '</div>';
       modalWrap.hidden = false;
-      const first = modalWrap.querySelector('[data-modal]');
+      const first = modalWrap.querySelector('[data-first]') || modalWrap.querySelector('button, input, select, textarea');
       if (first) first.focus();
-      modal.close = v => { modalWrap.hidden = true; modalWrap.innerHTML = ''; modal.close = null; if (opts.onClose) opts.onClose(); resolve(v); };
+      modal.close = v => {
+        modalWrap.hidden = true; modalWrap.innerHTML = ''; modal.close = null;
+        if (back && back.isConnected) back.focus();
+        resolve(v);
+      };
     });
   }
   modalWrap.addEventListener('click', e => {
@@ -117,17 +125,33 @@
     if (b && modal.close) modal.close(b.dataset.modal);
     else if (e.target === modalWrap && modal.close) modal.close('cancel');
   });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && modal.close) modal.close('cancel');
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('form[data-form="edit"]')) e.preventDefault();
-  });
-  function confirmBox(text, yes, no) {
-    return modal('<p>' + esc(text) + '</p><div class="row"><button class="btn primary" data-modal="yes">' + esc(yes) +
-      '</button><button class="btn" data-modal="no">' + esc(no) + '</button></div>').then(v => v === 'yes');
+  function confirmBox(text, yes, no, o = {}) {
+    return modal('<p>' + esc(text) + '</p><div class="row"><button class="btn ' + (o.danger ? 'danger' : 'primary') + ' tall" data-modal="yes"' + (o.safeFirst ? '' : ' data-first') + '>' + esc(yes) +
+      '</button><button class="btn tall" data-modal="no"' + (o.safeFirst ? ' data-first' : '') + '>' + esc(no) + '</button></div>', { label: 'Please confirm' }).then(v => v === 'yes');
   }
+  function viewer(url, caption) {
+    if (!url) return;
+    modal('<img src="' + attr(url) + '" alt="' + attr(caption) + '"><div class="row"><span>' + esc(caption) + '</span><button class="btn" data-modal="close" data-first>' + icon.close + 'Close</button></div>',
+      { cls: 'viewer', label: caption });
+  }
+  document.addEventListener('keydown', e => {
+    if (modal.close) {
+      if (e.key === 'Escape') { e.preventDefault(); modal.close('cancel'); return; }
+      if (e.key === 'Tab') { // keep the keyboard inside the dialog
+        const f = [...modalWrap.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(x => !x.disabled);
+        if (!f.length) return;
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { const q = document.getElementById('q'); if (q) { e.preventDefault(); q.focus(); q.select(); } }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && S.edit) { e.preventDefault(); saveDraft(); }
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('input[data-f]')) e.preventDefault();
+  });
 
   // ---------------- pictures ----------------
-  function readImage(file, max = 1400) {
+  function readImage(file, max = 1600) {
     return new Promise((resolve, reject) => {
       if (!file || !/^image\//.test(file.type)) return reject(new Error('Please choose a picture file (JPG or PNG).'));
       const fr = new FileReader();
@@ -151,21 +175,12 @@
   const filePick = document.createElement('input');
   filePick.type = 'file'; filePick.accept = 'image/*'; filePick.hidden = true;
   document.body.appendChild(filePick);
-  function choosePhoto(target) { S.pickTarget = target; filePick.value = ''; filePick.click(); }
+  function choosePhoto(side) { S.pickTarget = side; filePick.value = ''; filePick.click(); }
   filePick.addEventListener('change', async () => {
     const f = filePick.files && filePick.files[0];
     if (!f) return;
-    try { routePhoto(S.pickTarget, await readImage(f)); } catch (e) { toast(e.message, true); }
+    try { await setDraftPhoto(S.pickTarget, await readImage(f)); } catch (e) { fail(e.message); }
   });
-  function routePhoto(target, dataUrl) {
-    if (!target) return;
-    if (target.type === 'add-front') onFrontPhoto(dataUrl);
-    else if (target.type === 'add-back') { S.add.back = { dataUrl }; renderAdd(); }
-    else if (target.type === 'detail') setOwnPhoto(target.id, target.side, dataUrl);
-    else if (target.type === 'edit') setEditPhoto(target.side, dataUrl);
-  }
-
-  // Drag-and-drop of photos straight from a folder.
   document.addEventListener('dragover', e => {
     e.preventDefault();
     const z = e.target.closest && e.target.closest('[data-drop]');
@@ -179,51 +194,58 @@
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (!z || !f) return;
     if (z.dataset.drop === 'csv') { loadCsvFile(f); return; }
-    try {
-      const dataUrl = await readImage(f);
-      if (z.dataset.drop === 'front') onFrontPhoto(dataUrl);
-      else if (z.dataset.drop === 'back') { S.add.back = { dataUrl }; renderAdd(); }
-      else if (z.dataset.drop === 'edit-front') setEditPhoto('front', dataUrl);
-      else if (z.dataset.drop === 'edit-back') setEditPhoto('back', dataUrl);
-    } catch (err) { toast(err.message, true); }
+    try { await setDraftPhoto(z.dataset.drop, await readImage(f)); } catch (err) { fail(err.message); }
   });
-
-  // Webcam
-  async function webcam(target) {
+  async function webcam(side) {
     let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1600 }, height: { ideal: 1200 } }, audio: false });
-    } catch (e) {
-      toast('No webcam was found, or it is being used by another program.', true);
-      return;
-    }
-    const stop = () => stream.getTracks().forEach(t => t.stop());
-    const p = modal('<h2>Hold the sleeve up to the camera</h2><div class="camera"><video autoplay playsinline muted></video>' +
-      '<p class="muted">Fill the screen with the front of the sleeve, then press the yellow button.</p>' +
-      '<div class="row"><button class="btn yellow tall" data-modal="snap">' + icon.camera + 'Take the picture</button>' +
-      '<button class="btn" data-modal="cancel">Cancel</button></div></div>', { wide: true, onClose: () => {} });
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1600 }, height: { ideal: 1200 } }, audio: false }); }
+    catch (e) { fail('No webcam was found, or another program is using it.'); return; }
+    const p = modal('<h2>Hold it up to the camera</h2><div class="camera"><video autoplay playsinline muted></video>' +
+      '<p class="muted">Fill the screen with the sleeve or label, then press “Take the picture”.</p>' +
+      '<div class="row"><button class="btn gold tall" data-modal="snap" data-first>' + icon.camera + 'Take the picture</button>' +
+      '<button class="btn tall" data-modal="cancel">Cancel</button></div></div>', { cls: 'wide', label: 'Webcam' });
     const video = modalWrap.querySelector('video');
     video.srcObject = stream;
     let shot = null;
-    const snapBtn = modalWrap.querySelector('[data-modal="snap"]');
-    snapBtn.addEventListener('click', () => { if (video.videoWidth) shot = shrink(video, video.videoWidth, video.videoHeight, 1400); }, { capture: true });
+    modalWrap.querySelector('[data-modal="snap"]').addEventListener('click', () => { if (video.videoWidth) shot = shrink(video, video.videoWidth, video.videoHeight, 1600); }, { capture: true });
     const v = await p;
-    stop();
-    if (v === 'snap' && shot) routePhoto(target, shot);
+    stream.getTracks().forEach(t => t.stop());
+    if (v === 'snap' && shot) { try { await setDraftPhoto(side, shot); } catch (e) { fail(e.message); } }
+  }
+  async function setDraftPhoto(side, dataUrl) {
+    const E = S.edit;
+    if (!E) return;
+    const img = await api.saveImage(dataUrl);
+    if (S.edit !== E) return;
+    const r = E.rec;
+    if (side === 'back') { r.coverBack = img.name; r.backUrl = img.url; r.backSource = 'photo'; E.userPickedBack = true; }
+    else if (side === 'front') { r.coverFront = img.name; r.frontUrl = img.url; r.coverSource = 'photo'; E.userPickedFront = true; }
+    else { r.photos = (r.photos || []).concat(img.name); r.photoUrls = (r.photoUrls || []).concat({ name: img.name, url: img.url }); }
+    if (E.pending && side !== 'photo') E.pending.cover = false;
+    markDirty(); refreshPics();
+    toast(side === 'photo' ? 'Photo added. Press Save to keep it.' : 'Picture changed. Press Save to keep it.');
+  }
+  function coverImg(r, cls) {
+    const u = safeUrl(r.frontUrl || r.photoUrl || (r.photoUrls && r.photoUrls[0] && r.photoUrls[0].url));
+    return u ? '<img class="' + cls + '" src="' + attr(u) + '" alt="" loading="lazy" decoding="async">' : '<div class="' + cls + ' cover-blank" aria-hidden="true"></div>';
   }
 
   // ---------------- data ----------------
+  const byId = id => S.records.find(r => r.id === id);
+  const collection = () => S.records.filter(r => r.list !== 'wish');
+  const wishes = () => S.records.filter(r => r.list === 'wish');
+  const clone = o => JSON.parse(JSON.stringify(o));
   async function load() {
     try {
       const d = await api.load();
-      S.records = d.records || [];
-      S.settings = d.settings || {};
-      S.version = d.version || '';
-    } catch (e) { toast(e.message, true); }
+      S.records = d.records || []; S.settings = d.settings || {}; S.version = d.version || '';
+    } catch (e) { fail('Your records could not be opened: ' + e.message); }
     applyTextSize();
-    go('records');
+    go('collection', { force: true });
+    if (S.settings.backupStatus && S.settings.backupStatus.error) {
+      fail('The last backup file could not be saved: ' + S.settings.backupStatus.error + ' Check the backup folder in Settings.', { key: 'backup', act: () => go('settings'), actLabel: 'Open Settings' });
+    }
   }
-  const byId = id => S.records.find(r => r.id === id);
   async function saveRec(r) {
     const saved = await api.saveRecord(r);
     const i = S.records.findIndex(x => x.id === saved.id);
@@ -231,434 +253,222 @@
     return saved;
   }
   function applyTextSize() {
-    document.documentElement.style.fontSize = TEXT_SIZES[S.settings.textSize || 2] || '18px';
+    const n = Math.max(1, Math.min(3, Number(S.settings.textSize) || 1));
+    document.documentElement.dataset.text = n;
+    document.querySelectorAll('[data-action="text-size"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === n)));
   }
   async function setTextSize(n) {
-    n = Math.max(1, Math.min(3, n));
-    S.settings.textSize = n;
-    applyTextSize();
-    try { S.settings = await api.saveSettings({ textSize: n }); } catch (e) { /* still applied for now */ }
+    S.settings.textSize = n; applyTextSize();
+    try { S.settings = { ...S.settings, ...(await api.saveSettings({ textSize: n })) }; } catch (e) { /* still applied for now */ }
     if (S.view === 'settings') renderSettings();
   }
+  async function saveSetting(obj) { try { S.settings = { ...S.settings, ...(await api.saveSettings(obj)) }; } catch (e) { /* remembered for this session */ Object.assign(S.settings, obj); } }
 
   // ---------------- navigation ----------------
-  function go(view) {
-    if (view !== 'add' && S.add.stage === 'loading') { ticket++; S.add.busy = false; S.add.stage = S.add.matches.length ? 'matches' : 'start'; }
-    S.view = view;
-    const navView = view === 'edit' && S.edit ? (S.edit.isNew ? 'add' : (S.edit.rec.list === 'wish' ? 'wish' : 'records')) : view;
-    document.querySelectorAll('.nav-btn').forEach(b => {
-      const on = b.dataset.view === navView;
-      b.classList.toggle('active', on);
-      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-    });
+  let ticket = 0;
+  function updateNav() {
+    const col = collection();
+    const counts = { collection: col.length, wish: wishes().length, missing: col.filter(r => r.haveCover === false).length };
+    const cur = S.view === 'record' ? S.from : S.view === 'print' ? S.printFrom || 'value' : S.view;
+    navEl.innerHTML = NAV.map(([v, label, ic, cls]) => '<button type="button" class="nav-btn ' + (cls || '') + (cur === v ? ' active' : '') + '" data-view="' + v + '"' + (cur === v ? ' aria-current="page"' : '') + '>' +
+      icon[ic] + '<span>' + esc(label) + '</span>' + (counts[v] != null ? '<span class="count"><span class="sr-only">(</span>' + counts[v].toLocaleString() + '<span class="sr-only">)</span></span>' : '') + '</button>').join('');
+  }
+  async function go(v, o = {}) {
+    if (!o.force && S.edit && S.edit.dirty) {
+      const ok = await confirmBox('You have changes on this record that are not saved yet. Leave without saving them?', 'Leave without saving', 'Stay and keep them', { safeFirst: true });
+      if (!ok) return false;
+    }
+    if (S.br[S.view]) S.br[S.view].y = window.scrollY;
+    if (v !== 'record' && v !== 'add') S.edit = null;
+    if (v === 'add' && S.view !== 'add' && !o.keepAdd) { ticket++; S.add = freshAdd(); S.edit = null; if (o.list) S.add.list = o.list; }
+    if (v !== 'add') ticket++;
     stopSpeaking();
-    S.limit = 150;
-    if (view === 'records' || view === 'wish') renderShelf();
-    else if (view === 'add') renderAdd();
-    else if (view === 'edit' && S.edit) renderEdit();
-    else if (view === 'import') renderImport();
-    else if (view === 'report') renderReport();
-    else if (view === 'settings') renderSettings();
-    else if (view === 'help') renderHelp();
-    main.scrollTop = 0;
+    if (v !== S.view) { S.notices = S.notices.filter(n => n.sticky); renderNotices(); }
+    S.view = v;
+    render();
+    const y = o.keepScroll && S.br[v] ? S.br[v].y : 0;
+    window.scrollTo(0, y);
+    if (!o.keepFocus) { const h = view.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+    return true;
+  }
+  function render() {
+    updateNav();
+    const v = S.view;
+    if (v === 'collection' || v === 'wish' || v === 'missing') renderBrowse();
+    else if (v === 'record') renderRecord();
+    else if (v === 'add') renderAdd();
+    else if (v === 'value') renderValue();
+    else if (v === 'print') renderPrint();
+    else if (v === 'import') renderImport();
+    else if (v === 'settings') renderSettings();
+    else if (v === 'help') renderHelp();
   }
 
-  // ---------------- My Records / Wish list ----------------
-  function listRecords() {
-    const list = S.view === 'wish' ? 'wish' : 'collection';
-    return S.records.filter(r => r.list === list);
+  // ================= My Collection, Wish List, Missing Sleeves =================
+  const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+  const sortName = s => String(s || '').replace(/^the\s+/i, '');
+  const B = () => S.br[S.view] || S.br.collection;
+  function baseList(v) {
+    if (v === 'wish') return wishes();
+    if (v === 'missing') return collection().filter(r => r.haveCover === false);
+    return collection();
+  }
+  function matchesFilter(r, f) {
+    switch (f) {
+      case 'have': return r.haveCover === true;
+      case 'need': return r.haveCover === false;
+      case 'unmarked': return r.haveCover !== true && r.haveCover !== false;
+      case 'novalue': return amountFor(r) == null;
+      case 'check': return r.importStatus === 'notFound' || r.importStatus === 'pending';
+      default: return true;
+    }
+  }
+  function sortRecords(rs, how) {
+    const by = {
+      artist: (a, b) => collator.compare(sortName(a.artist), sortName(b.artist)) || collator.compare(sortName(a.title), sortName(b.title)),
+      title: (a, b) => collator.compare(sortName(a.title), sortName(b.title)),
+      year: (a, b) => String(a.year || '9999').localeCompare(String(b.year || '9999')) || collator.compare(sortName(a.artist), sortName(b.artist)),
+      'year-new': (a, b) => String(b.year || '0').localeCompare(String(a.year || '0')) || collator.compare(sortName(a.artist), sortName(b.artist)),
+      value: (a, b) => (amountFor(b) || 0) - (amountFor(a) || 0),
+      recent: (a, b) => String(b.addedAt).localeCompare(String(a.addedAt))
+    };
+    return rs.sort(by[how] || by.artist);
   }
   function visibleRecords() {
-    const q = S.q.trim().toLowerCase();
-    let rs = listRecords().filter(r => {
-      if (S.view === 'records' && S.filter === 'have' && r.haveCover !== true) return false;
-      if (S.view === 'records' && S.filter === 'need' && r.haveCover !== false) return false;
-      if (S.view === 'records' && S.filter === 'check' && r.importStatus !== 'notFound' && r.importStatus !== 'pending') return false;
-      if (!q) return true;
-      return [r.title, r.artist, r.label, r.year, r.catno, r.notes].join(' ').toLowerCase().includes(q);
+    const b = B();
+    const words = b.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const f = S.view === 'collection' ? b.filter : 'all';
+    const rs = baseList(S.view).filter(r => {
+      if (!matchesFilter(r, f)) return false;
+      if (!words.length) return true;
+      const hay = [r.title, r.artist, r.label, r.year, r.catno, r.barcode, r.notes, r.pressing].join(' ').toLowerCase();
+      return words.every(w => hay.includes(w));
     });
-    const by = {
-      recent: (a, b) => String(b.addedAt).localeCompare(String(a.addedAt)),
-      artist: (a, b) => sortName(a.artist).localeCompare(sortName(b.artist)) || a.title.localeCompare(b.title),
-      title: (a, b) => sortName(a.title).localeCompare(sortName(b.title)),
-      value: (a, b) => (amountFor(b) || 0) - (amountFor(a) || 0),
-      year: (a, b) => String(a.year || '9999').localeCompare(String(b.year || '9999'))
-    };
-    return rs.sort(by[S.sort] || by.recent);
-  }
-  const sortName = s => String(s || '').replace(/^the\s+/i, '').toLowerCase();
-
-  function renderShelf() {
-    const wish = S.view === 'wish';
-    const all = listRecords();
-    const total = all.reduce((t, r) => t + (amountFor(r) || 0), 0);
-    const need = all.filter(r => r.haveCover === false).length;
-    if (!all.length) {
-      main.innerHTML = '<div class="page-head"><h1>' + (wish ? 'Wish list' : 'My Records') + '</h1></div>' +
-        '<div class="empty"><div class="disc spin" aria-hidden="true"></div>' +
-        '<h2>' + (wish ? 'Your wish list is empty' : 'Your shelf is empty') + '</h2>' +
-        '<p>' + (wish ? 'When you find a record you would like to own, press "Add to my wish list" and it will wait for you here.'
-          : 'Add your first record. A photo of the picture sleeve, the barcode or just the name is enough.') + '</p>' +
-        '<button class="btn yellow tall" data-action="go-add" data-list="' + (wish ? 'wish' : 'collection') + '">' + icon.plus +
-        (wish ? 'Add to my wish list' : 'Add a record') + '</button></div>';
-      return;
-    }
-    const sub = wish
-      ? all.length + (all.length === 1 ? ' record' : ' records') + ' I would like to find'
-      : all.length.toLocaleString() + (all.length === 1 ? ' record' : ' records') + (total ? ' · worth about <strong>' + esc(money(total)) + '</strong>' : '') +
-        (need ? ' · <strong class="need-count">' + need + ' still need a picture sleeve</strong>' : '');
-    const toCheck = all.filter(r => r.importStatus === 'notFound' || r.importStatus === 'pending').length;
-    if (S.filter === 'check' && !toCheck) S.filter = 'all';
-    const chips = wish ? '' : [['all', 'All records'], ['have', 'Have picture sleeve'], ['need', 'Need a picture sleeve (' + need + ')']].concat(toCheck ? [['check', 'Needs checking (' + toCheck + ')']] : [])
-      .map(([id, l]) => '<button class="chip" data-action="filter" data-id="' + id + '" aria-pressed="' + (S.filter === id) + '">' + esc(l) + '</button>').join('');
-    main.innerHTML =
-      '<div class="page-head"><div><h1>' + (wish ? 'Wish list' : 'My Records') + '</h1><div class="sub">' + sub + '</div></div>' +
-      '<label class="search">' + icon.search + '<span hidden>Find a record</span><input id="q" type="search" placeholder="Find a record or artist" value="' + esc(S.q) + '" aria-label="Find a record or artist"></label></div>' +
-      importBanner() +
-      '<div class="shelf"><section class="shelf-list"><div class="toolbar">' + chips +
-      '<div class="sort"><label for="sort" class="label">Sort by</label><select id="sort" class="input">' +
-      [['recent', 'Newest first'], ['artist', 'Artist A–Z'], ['title', 'Title A–Z'], ['value', 'Most valuable'], ['year', 'Oldest first']]
-        .map(([v, l]) => '<option value="' + v + '"' + (S.sort === v ? ' selected' : '') + '>' + l + '</option>').join('') +
-      '</select></div></div><div id="grid" class="grid"></div></section>' +
-      '<section id="detail" class="detail" aria-label="Selected record"></section></div>';
-    renderGrid();
-  }
-
-  function importBanner() {
-    const R = S.imp.run;
-    if (R && S.imp.stage === 'run') {
-      return '<div class="banner"><span class="disc mini" aria-hidden="true"></span><span>Looking up your imported list: <strong>' + R.i + ' of ' + R.ids.length + '</strong></span><button class="btn" data-view="import">Show progress</button></div>';
-    }
-    const n = pendingIds().length;
-    return n ? '<div class="banner"><span><strong>' + n + ' imported ' + (n === 1 ? 'record' : 'records') + '</strong> still ' + (n === 1 ? 'needs' : 'need') + ' looking up.</span><button class="btn yellow" data-action="imp-continue">' + icon.refresh + 'Continue looking up</button></div>' : '';
-  }
-
-  function coverImg(r, cls) {
-    const u = safeUrl(r.frontUrl || r.photoUrl);
-    return u ? '<img class="' + cls + '" src="' + esc(u) + '" alt="" loading="lazy">' : '<div class="' + cls + ' cover-blank" aria-hidden="true"></div>';
-  }
-  function badge(r) {
-    const showing = S.filter === 'check';
-    const check = !showing ? '' : r.importStatus === 'notFound' ? '<span class="badge check">' + icon.search + 'Check this one</span>'
-      : r.importStatus === 'pending' ? '<span class="badge unknown">Not looked up yet</span>' : '';
-    return check + sleeveBadge(r);
+    return sortRecords(rs, S.settings.sort || 'artist');
   }
   function sleeveBadge(r) {
     if (r.list === 'wish') return '';
-    if (r.haveCover === true) return '<span class="badge have">' + icon.check + 'Have picture sleeve</span>';
-    if (r.haveCover === false) return '<span class="badge need">' + icon.box + 'Need picture sleeve</span>';
-    return '';
+    if (r.haveCover === true) return badge('have', 'Have picture sleeve');
+    if (r.haveCover === false) return badge('need', 'Needs picture sleeve');
+    return badge('unknown', 'Sleeve not marked');
+  }
+  const checkBadge = r => r.importStatus === 'notFound' ? badge('check', 'Check this one') : r.importStatus === 'pending' ? badge('unknown', 'Not looked up yet') : '';
+  const valueText = r => { const a = amountFor(r); return a != null ? '<span class="val">' + esc(money(a)) + '</span>' : '<span class="val none">Not yet valued</span>'; };
+
+  function summaryCards() {
+    const col = collection();
+    const valued = col.filter(r => amountFor(r) != null);
+    const total = valued.reduce((t, r) => t + amountFor(r), 0);
+    const need = col.filter(r => r.haveCover === false).length;
+    const w = wishes().length;
+    const sum = (k, v, d, o) => '<button type="button" class="sum' + (o.cls ? ' ' + o.cls : '') + '" data-action="' + o.action + '"' + (o.data ? ' data-v="' + o.data + '"' : '') + '>' +
+      '<span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span><span class="d">' + esc(d) + '</span><span class="go" aria-hidden="true">Show ›</span></button>';
+    return '<div class="summary">' +
+      sum('Records owned', col.length.toLocaleString(), 'Everything on the shelf', { action: 'sum-filter', data: 'all' }) +
+      sum('Total estimated value', valued.length ? money(total) : 'Not yet valued', valued.length ? 'Counting ' + plural(valued.length, 'record') + ' with a value' : 'Values appear as records are checked', { action: 'go-view', data: 'value', cls: 'feature' }) +
+      sum('Missing picture sleeves', need.toLocaleString(), need ? 'Still to find' : 'None missing', { action: 'go-view', data: 'missing' }) +
+      sum('Wish list', w.toLocaleString(), w === 1 ? 'Record to look for' : 'Records to look for', { action: 'go-view', data: 'wish' }) + '</div>';
+  }
+  function jobBanners() {
+    let out = '';
+    const R = S.imp.run;
+    if (R && S.imp.stage === 'run') out += '<div class="banner"><span class="disc mini" aria-hidden="true"></span><span>Looking up your imported records: <strong>' + R.i.toLocaleString() + ' of ' + R.ids.length.toLocaleString() + '</strong></span>' + btn({ view: 'import', label: 'Show progress' }) + '</div>';
+    else { const n = pendingIds().length; if (n) out += '<div class="banner"><span><strong>' + plural(n, 'imported record') + '</strong> still ' + (n === 1 ? 'needs' : 'need') + ' looking up online.</span>' + btn({ action: 'imp-continue', label: 'Continue looking up', icon: 'refresh', cls: 'gold' }) + '</div>'; }
+    const J = S.valJob;
+    if (J && !J.done) out += '<div class="banner"><span class="disc mini" aria-hidden="true"></span><span>Updating values: <strong>' + J.i.toLocaleString() + ' of ' + J.ids.length.toLocaleString() + '</strong></span>' + btn({ view: 'value', label: 'Show progress' }) + '</div>';
+    return out;
   }
 
-  // Only the first 150 tiles are drawn (then "Show more"), so a 10,000-record shelf stays quick.
-  function renderGrid() {
-    const grid = document.getElementById('grid');
-    if (!grid) return;
-    const all = visibleRecords();
-    if (!all.find(r => r.id === S.selId)) S.selId = all[0] ? all[0].id : null;
-    const rs = all.slice(0, S.limit);
-    const more = all.length - rs.length;
-    grid.innerHTML = rs.length ? rs.map(r => {
-      const amt = amountFor(r);
-      return '<button class="tile" data-action="select" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === S.selId) + '">' +
-        coverImg(r, 'cover') + '<span class="t">' + esc(r.title || 'Untitled') + '</span><span class="a">' + esc(r.artist) + '</span>' +
-        (amt != null ? '<span class="v">' + esc(money(amt)) + '</span>' : '') + badge(r) + '</button>';
-    }).join('') + (more ? '<div class="more-row"><span class="muted">Showing ' + rs.length.toLocaleString() + ' of ' + all.length.toLocaleString() + '</span>' +
-      '<button class="btn" data-action="show-more">Show ' + Math.min(more, 150) + ' more</button></div>' : '')
-      : '<p class="muted" style="grid-column: 1 / -1; font-size: 1.1rem">No records match. Try a different word, or press "All records".</p>';
-    renderDetail();
-  }
-
-  function valueBox(r) {
-    const v = valueInfo(r);
-    const q = encodeURIComponent(((r.artist || '') + ' ' + (r.title || '')).trim());
-    const dUrl = r.discogsId ? 'https://www.discogs.com/release/' + encodeURIComponent(r.discogsId) : 'https://www.discogs.com/search/?type=release&q=' + q;
-    const eUrl = 'https://www.ebay.com/sch/i.html?_nkw=' + q + '+vinyl&LH_Sold=1&LH_Complete=1';
-    return '<div class="value-box">' +
-      '<div class="lbl">' + esc(v ? v.label : 'Value') + '</div>' +
-      (v ? '<div class="amt">' + esc(money(v.amount)) + '</div>' : '') +
-      valueNotes(r).map(t => '<div class="note">' + esc(t) + '</div>').join('') +
-      (S.settings.hasDiscogs ? '<button class="btn refresh" data-action="refresh-value" data-id="' + esc(r.id) + '">' + icon.refresh + 'Check today’s value</button>' : '') +
-      '<div class="links"><button class="btn" data-action="open" data-url="' + esc(dUrl) + '">See on Discogs</button>' +
-      '<button class="btn" data-action="open" data-url="' + esc(eUrl) + '">eBay sold prices</button></div></div>';
-  }
-
-  function songsHtml(r) {
-    if (!r.tracks || !r.tracks.length) return '';
-    let html = '<div class="songs"><h2>Songs</h2>', side = null;
-    for (const t of r.tracks) {
-      if (t.side !== side) { side = t.side; if (side) html += '<div class="side-name">' + esc(side) + '</div>'; }
-      html += '<div class="song"><span>' + esc((t.pos ? t.pos + '. ' : '') + t.title) + '</span><span class="len">' + esc(t.length) + '</span></div>';
+  function renderBrowse() {
+    const v = S.view, b = B();
+    const all = baseList(v);
+    const titles = { collection: 'My Collection', wish: 'Wish List', missing: 'Missing Sleeves' };
+    let sub = '';
+    if (v === 'collection') sub = 'Your records, your memories, your collection.';
+    if (v === 'wish') sub = all.length ? 'Records you would like to find. When you get one, open it and press “I got it”.' : '';
+    if (v === 'missing') sub = all.length ? plural(all.length, 'record') + ' in your collection still need a picture sleeve.' : '';
+    const headBtns = v === 'collection' ? btn({ action: 'go-add', label: 'Add a new record', icon: 'plus', cls: 'gold tall' }) + btn({ action: 'print-list', data: { v: 'collection' }, label: 'Print my collection', icon: 'print', cls: 'tall' })
+      : v === 'wish' ? btn({ action: 'go-add', data: { list: 'wish' }, label: 'Add to my wish list', icon: 'plus', cls: 'gold tall' }) + (all.length ? btn({ action: 'print-list', data: { v: 'wish' }, label: 'Print the wish list', icon: 'print', cls: 'tall' }) : '')
+        : all.length ? btn({ action: 'print-list', data: { v: 'missing' }, label: 'Print this list', icon: 'print', cls: 'tall' }) : '';
+    let html = '<div class="page-head"><div><h1>' + titles[v] + '</h1>' + (sub ? '<p class="sub">' + esc(sub) + '</p>' : '') + '</div><div class="row no-print">' + headBtns + '</div></div>';
+    if (v === 'collection') html += summaryCards();
+    html += jobBanners();
+    if (!all.length) {
+      const empty = {
+        collection: ['Your shelf is empty', 'Add your first record, or bring in a list you already have.', btn({ action: 'go-add', label: 'Add a record', icon: 'plus', cls: 'gold tall' }) + btn({ view: 'import', label: 'Import a list', icon: 'sheet', cls: 'tall' })],
+        wish: ['Your wish list is empty', 'When you find a record you would like to own, add it here so you remember to look for it.', btn({ action: 'go-add', data: { list: 'wish' }, label: 'Add to my wish list', icon: 'plus', cls: 'gold tall' })],
+        missing: ['No missing picture sleeves', 'Every record marked “Need a picture sleeve” will be listed here.', btn({ view: 'collection', label: 'Back to my collection', cls: 'tall' })]
+      }[v];
+      view.innerHTML = html + '<div class="empty card"><div class="disc spin" aria-hidden="true"></div><h2>' + esc(empty[0]) + '</h2><p>' + esc(empty[1]) + '</p><div class="row">' + empty[2] + '</div></div>';
+      return;
     }
-    return html + '</div>';
+    const sort = S.settings.sort || 'artist', layout = S.settings.layout || 'grid', preview = !!S.settings.preview;
+    html += '<div class="toolbar no-print">' +
+      '<label class="search big" for="q">' + icon.search + '<span class="sr-only">Search</span><input id="q" type="search" value="' + attr(b.q) + '" placeholder="Search by artist, title or catalog number" autocomplete="off"></label>' +
+      (v === 'collection' ? '<div class="field"><label for="filter">Show</label><select id="filter" class="input">' + FILTERS.map(([k, l]) => '<option value="' + k + '"' + (b.filter === k ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></div>' : '') +
+      '<div class="field"><label for="sort">Sort by</label><select id="sort" class="input">' + SORTS.map(([k, l]) => '<option value="' + k + '"' + (sort === k ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></div>' +
+      '<div class="view-ctl"><span class="label" id="lay-l">Layout</span>' + segmented({ label: 'Layout', action: 'layout', value: layout, options: [{ v: 'grid', label: 'Grid', icon: 'grid' }, { v: 'list', label: 'List', icon: 'list' }] }) + '</div>' +
+      '<label class="check"><input type="checkbox" id="preview-on"' + (preview ? ' checked' : '') + '> Show a preview beside the list</label>' +
+      '</div>' +
+      '<p class="muted" id="count-line" aria-live="polite"></p>' +
+      '<div class="browse' + (preview ? ' with-preview' : '') + '"><section id="results" aria-labelledby="count-line"></section>' + (preview ? '<aside class="preview card" id="preview" aria-label="Preview"></aside>' : '') + '</div>';
+    view.innerHTML = html;
+    renderResults();
   }
-  function creditsHtml(r) {
-    if (!r.credits || !r.credits.length) return '';
-    return '<div><h2>From the sleeve</h2><dl class="credits">' +
-      r.credits.map(c => '<dt>' + esc(c.role) + '</dt><dd>' + esc(c.name) + '</dd>').join('') + '</dl></div>';
-  }
-
-  function renderDetail() {
-    const box = document.getElementById('detail');
+  const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 19;
+  // The preview panel only fits when the page is wide enough for the chosen text size (it matches the CSS rule).
+  const previewShown = () => !!S.settings.preview && document.getElementById('main').clientWidth / remPx() > 62;
+  function renderResults() {
+    const box = document.getElementById('results');
     if (!box) return;
-    const r = byId(S.selId);
-    if (!r) { box.innerHTML = '<p class="muted">Click a record to see everything about it.</p>'; return; }
-    const front = safeUrl(r.frontUrl || r.photoUrl), back = safeUrl(r.backUrl);
-    const showUrl = S.side === 'back' ? back : front;
-    const picNote = S.side === 'back'
-      ? (back ? 'Back of the sleeve' : 'No picture of the back yet')
-      : (r.frontUrl ? (r.coverSource === 'photo' ? 'Your own photo' : 'Picture found automatically') : (r.photoUrl ? 'Your own photo' : 'No picture yet'));
-    const coverBlock = showUrl
-      ? '<img class="cover" src="' + esc(showUrl) + '" alt="' + (S.side === 'back' ? 'Back' : 'Front') + ' of the sleeve of ' + esc(r.title) + '">'
-      : '<div class="cover cover-blank" aria-hidden="true"></div>';
-    const meta = [r.year, r.label, r.catno, r.country, r.format].filter(Boolean).join(' · ');
-    const inCollection = r.list !== 'wish';
-    box.innerHTML =
-      '<div class="big-cover" data-key="' + esc(r.id + S.side) + '">' + coverBlock + '</div>' +
-      '<div class="seg" role="group" aria-label="Which side of the sleeve">' +
-      '<button data-action="side" data-id="front" aria-pressed="' + (S.side === 'front') + '">Front of sleeve</button>' +
-      '<button data-action="side" data-id="back" aria-pressed="' + (S.side === 'back') + '">Back of sleeve</button></div>' +
-      '<div class="pic-line"><span>' + esc(picNote) + '</span><span class="row">' +
-      (!showUrl && r.mbid ? '<button class="btn" data-action="find-cover" data-id="' + esc(r.id) + '">' + icon.refresh + 'Find the picture</button>' : '') +
-      '<button class="btn" data-action="own-photo" data-id="' + esc(r.id) + '">' + icon.folder + 'Use my own photo</button></span></div>' +
-      (inCollection ? '<fieldset class="box"><legend>Do I have the picture sleeve for this record?</legend><div class="choice-grid">' +
-        '<button class="choice have" data-action="have" data-id="' + esc(r.id) + '" data-v="yes" aria-pressed="' + (r.haveCover === true) + '">Yes, I have it</button>' +
-        '<button class="choice need" data-action="have" data-id="' + esc(r.id) + '" data-v="no" aria-pressed="' + (r.haveCover === false) + '">No, I need one</button></div></fieldset>' : '') +
-      '<div><h2 class="rec-title">' + esc(r.title || 'Untitled') + '</h2><div class="rec-artist">' + esc(r.artist) + '</div><div class="rec-meta">' + esc(meta) + '</div></div>' +
-      (r.importStatus === 'notFound' ? '<p class="check-note">This came from your list but wasn’t found online for sure. Press “Edit all the details”, then “Find this record online”.</p>' : '') +
-      '<button class="btn green-line tall" data-action="edit" data-id="' + esc(r.id) + '">' + icon.pencil + 'Edit all the details</button>' +
-      (inCollection ? '<fieldset class="box"><legend>What shape is the record in?</legend><div class="choice-grid">' +
-        COND.map(c => '<button class="choice" data-action="condition" data-id="' + esc(r.id) + '" data-v="' + c.id + '" aria-pressed="' + ((r.condition || 'vgp') === c.id) + '">' + c.label + '</button>').join('') +
-        '</div></fieldset>' : '') +
-      valueBox(r) +
-      (inCollection ? '' : '<button class="btn yellow tall" data-action="got-it" data-id="' + esc(r.id) + '">' + icon.check + 'I got it! Move to my records</button>') +
-      '<button class="btn green-line tall" data-action="speak" data-id="' + esc(r.id) + '">' + icon.speaker + '<span id="speak-label">Read it to me</span></button>' +
-      songsHtml(r) + creditsHtml(r) +
-      '<div class="notes-box"><h2>My notes</h2>' +
-      '<div class="field"><label for="paid">What I paid</label><input id="paid" class="input" data-field="paid" data-id="' + esc(r.id) + '" value="' + esc(r.paid) + '" placeholder="For example: $4 at a yard sale"></div>' +
-      '<div class="field"><label for="notes">Notes</label><textarea id="notes" class="input" data-field="notes" data-id="' + esc(r.id) + '" placeholder="Where I got it, who gave it to me, any scratches…">' + esc(r.notes) + '</textarea></div>' +
-      '<div class="small muted">Saved automatically.</div></div>' +
-      '<div class="row">' + (r.mbid ? '<button class="btn" data-action="relookup" data-id="' + esc(r.id) + '">' + icon.refresh + 'Look it up again</button>' : '') +
-      '<button class="btn danger" data-action="delete" data-id="' + esc(r.id) + '">Remove this record</button></div>' +
-      (r.addedAt ? '<div class="small muted">Added ' + esc(dateText(r.addedAt)) + '</div>' : '');
+    const b = B(), all = visibleRecords();
+    const rs = all.slice(0, b.limit), left = all.length - rs.length;
+    const total = baseList(S.view).length;
+    const line = document.getElementById('count-line');
+    if (line) line.textContent = all.length === total ? 'Showing all ' + plural(total, 'record') + '.' : plural(all.length, 'record') + ' found, out of ' + total.toLocaleString() + '.';
+    if (previewShown() && !all.find(r => r.id === b.sel)) b.sel = all[0] ? all[0].id : null;
+    const layout = S.settings.layout || 'grid';
+    const cur = id => (previewShown() && id === b.sel ? ' aria-current="true"' : '');
+    let html;
+    if (!rs.length) html = '<div class="empty"><p>No records match. Try fewer words, or choose “All records” under Show.</p>' + (b.q || b.filter !== 'all' ? btn({ action: 'clear-search', label: 'Show all records' }) : '') + '</div>';
+    else if (layout === 'list') {
+      html = '<div class="list-head" aria-hidden="true"><span></span><span>Title and artist</span><span class="c-lab">Label and number</span><span class="c-sleeve">Picture sleeve</span><span class="r">Value</span></div><div class="list">' +
+        rs.map(r => '<button type="button" class="lrow" data-action="open-rec" data-id="' + attr(r.id) + '"' + cur(r.id) + '>' + coverImg(r, 'cover') +
+          '<span><span class="t">' + esc(r.title || 'Untitled') + '</span><br><span class="a">' + esc([r.artist, r.year].filter(Boolean).join(' · ')) + '</span>' + (checkBadge(r) ? '<br>' + checkBadge(r) : '') + '</span>' +
+          '<span class="lab c-lab">' + esc([r.label, r.catno].filter(Boolean).join(' ')) + '</span><span class="c-sleeve">' + sleeveBadge(r) + '</span>' + valueText(r) + '</button>').join('') + '</div>';
+    } else {
+      html = '<div class="grid">' + rs.map(r => '<button type="button" class="rcard" data-action="open-rec" data-id="' + attr(r.id) + '"' + cur(r.id) + '>' +
+        '<span class="art">' + coverImg(r, 'cover') + '</span><span class="t">' + esc(r.title || 'Untitled') + '</span><span class="a">' + esc(r.artist) + '</span>' +
+        '<span class="meta"><span class="yr">' + esc(r.year) + '</span>' + valueText(r) + '</span><span class="badges">' + sleeveBadge(r) + checkBadge(r) + '</span></button>').join('') + '</div>';
+    }
+    if (left) html += '<div class="more-row"><span class="muted">Showing ' + rs.length.toLocaleString() + ' of ' + all.length.toLocaleString() + '</span>' + btn({ action: 'show-more', label: 'Show ' + Math.min(left, PAGE) + ' more', cls: 'tall' }) + '</div>';
+    box.innerHTML = html;
+    renderPreview();
+  }
+  function renderPreview() {
+    const box = document.getElementById('preview');
+    if (!box) return;
+    const r = byId(B().sel);
+    if (!r) { box.innerHTML = '<p class="muted">Choose a record to see it here.</p>'; return; }
+    const m = market(r), v = valueInfo(r);
+    box.innerHTML = coverImg(r, 'cover') + '<div><h2>' + esc(r.title || 'Untitled') + '</h2><p class="muted">' + esc(r.artist) + '</p></div>' +
+      '<dl class="facts">' + [['Year', r.year], ['Label', r.label], ['Number', r.catno], ['Condition', r.list === 'wish' ? '' : condLabel(r.condition)]]
+        .filter(x => x[1]).map(([k, x]) => '<dt>' + k + '</dt><dd>' + esc(x) + '</dd>').join('') +
+      '<dt>Value</dt><dd>' + (v ? esc(money(v.amount)) + ' <span class="muted small">(' + esc(v.source === 'mine' ? 'your value' : 'estimate') + ')</span>' : 'Not yet valued') + '</dd></dl>' +
+      '<div class="badges row">' + sleeveBadge(r) + checkBadge(r) + '</div>' +
+      btn({ action: 'open-full', data: { id: r.id }, label: 'Open this record', cls: 'primary tall wide', icon: 'disc' }) +
+      btn({ action: 'speak', data: { id: r.id }, label: 'Read it to me', icon: 'speaker', cls: 'quiet wide', id: 'speak-btn' });
   }
 
-  async function setEditPhoto(side, dataUrl) {
-    if (!S.edit) return;
-    try {
-      const img = await api.saveImage(dataUrl);
-      const r = S.edit.rec;
-      if (side === 'back') { r.coverBack = img.name; r.backUrl = img.url; S.edit.userPickedBack = true; }
-      else { r.coverFront = img.name; r.frontUrl = img.url; r.coverSource = 'photo'; S.edit.userPickedFront = true; }
-      if (S.edit.pending) S.edit.pending.cover = false;
-      markDirty();
-      const c = document.getElementById('e-covers'); if (c) c.innerHTML = editCoversHtml(r);
-    } catch (e) { toast(e.message, true); }
-  }
-
-  async function setOwnPhoto(id, side, dataUrl) {
+  // ================= one record =================
+  function openRecord(id, o = {}) {
     const r = byId(id);
     if (!r) return;
-    try {
-      const img = await api.saveImage(dataUrl);
-      const upd = side === 'back' ? { ...r, coverBack: img.name } : { ...r, coverFront: img.name, coverSource: 'photo' };
-      await saveRec(upd);
-      toast('Picture changed');
-      renderGrid();
-    } catch (e) { toast(e.message, true); }
+    S.from = o.from || (['collection', 'wish', 'missing', 'value'].includes(S.view) ? S.view : (r.list === 'wish' ? 'wish' : 'collection'));
+    S.edit = { rec: clone(r), isNew: false, dirty: false, songsText: songsToText(r.tracks) };
+    go('record', { force: true });
   }
-
-  // ---------------- read aloud (uses the voices built into Windows) ----------------
-  function stopSpeaking() { try { speechSynthesis.cancel(); } catch (e) { /* none */ } }
-  function speak(r) {
-    if (!('speechSynthesis' in window)) { toast('This computer has no reading voice installed.', true); return; }
-    if (speechSynthesis.speaking) { stopSpeaking(); setSpeakLabel(false); return; }
-    const amt = amountFor(r);
-    const parts = [
-      (r.title || 'This record') + (r.artist ? ', by ' + r.artist + '.' : '.'),
-      r.year ? 'Released in ' + r.year + (r.label ? ' on ' + r.label : '') + '.' : (r.label ? 'On ' + r.label + '.' : ''),
-      amt != null ? 'It is worth about ' + money(amt) + '.' : '',
-      r.list !== 'wish' && r.haveCover === true ? 'You have the picture sleeve.' : '',
-      r.list !== 'wish' && r.haveCover === false ? 'You still need a picture sleeve for this one.' : ''
-    ];
-    if (r.tracks && r.tracks.length) {
-      let side = null;
-      parts.push('The songs are:');
-      for (const t of r.tracks) {
-        if (t.side && t.side !== side) { side = t.side; parts.push(side + '.'); }
-        parts.push(t.title + '.');
-      }
-    }
-    if (r.notes) parts.push('Your notes say: ' + r.notes);
-    const u = new SpeechSynthesisUtterance(parts.filter(Boolean).join(' '));
-    u.rate = S.settings.voiceRate || 0.9;
-    u.lang = 'en-US';
-    u.onend = u.onerror = () => setSpeakLabel(false);
-    speechSynthesis.speak(u);
-    setSpeakLabel(true);
-  }
-  function setSpeakLabel(on) { const l = document.getElementById('speak-label'); if (l) l.textContent = on ? 'Stop reading' : 'Read it to me'; }
-
-  // ---------------- Add a record ----------------
-  function loader(text) { return '<div class="loader"><div class="disc" aria-hidden="true"></div><div>' + esc(text) + '</div></div>'; }
-
-  function renderAdd() {
-    const a = S.add;
-    const wish = a.forList === 'wish';
-    main.innerHTML =
-      '<div class="page-head"><div><h1>' + (wish ? 'Add to my wish list' : 'Add a record') + '</h1>' +
-      '<div class="sub">Type the name or the number on the record, then pick it from the list.</div></div>' +
-      '<div class="seg" role="group" aria-label="Where should it go" style="min-width: 22rem">' +
-      '<button data-action="for-list" data-id="collection" aria-pressed="' + !wish + '">I own it</button>' +
-      '<button data-action="for-list" data-id="wish" aria-pressed="' + wish + '">I want it</button></div></div>' +
-      '<form class="search-panel" data-form="search" role="search">' +
-      '<label for="addq" class="search-label">What record are you looking for?</label>' +
-      '<div class="search-row"><div class="search big">' + icon.search +
-      '<input id="addq" type="search" value="' + esc(a.name) + '" placeholder="For example: Elvis Presley Hound Dog" autocomplete="off" aria-describedby="addq-help"></div>' +
-      '<button class="btn primary tall find-btn" type="submit">' + icon.search + 'Find it</button></div>' +
-      '<div id="addq-help" class="search-help">Artist and title, <strong>or</strong> the number printed on the label or sleeve (like <strong>47-6604</strong>), <strong>or</strong> the barcode.' +
-      '</div><div class="type-line">Searching for: <strong>' + esc(typeInfo(S.settings.recordType || 'vinyl')[1]) + '</strong> <button class="link-btn" type="button" data-view="settings">Change</button></div>' +
-      '</form>' +
-      '<section class="add-results" id="add-right" aria-live="polite">' + addRight() + '</section>' +
-      '<div class="add-more">' +
-      '<button class="btn tall" data-action="manual">' + icon.pencil + 'Type it in myself (with my own photo)</button>' +
-      '<button class="btn tall" data-view="import"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16"/></svg>Import a whole list</button>' +
-      '</div>';
-    if (a.stage === 'start') { const q = document.getElementById('addq'); if (q) q.focus(); }
-  }
-
-  function addRight() {
-    const a = S.add;
-    switch (a.stage) {
-      case 'searching': return loader('Searching for your record…');
-      case 'loading': return loader('Getting the songs and details…');
-      case 'matches': {
-        const other = a.matches.length && a.matches[0].otherType;
-        const kind = typeInfo(S.settings.recordType || 'vinyl')[1];
-        return '<h2>Which one is yours?</h2>' +
-          (other ? '<p class="check-note">No ' + esc(kind.toLowerCase()) + ' were found for that, so here are other kinds. Check the format on each one.</p>'
-            : '<p class="muted" style="margin:0">Records were made in many versions. Pick the one that matches your label and year.</p>') +
-          a.matches.map(m => '<button class="match" data-action="pick-match" data-id="' + esc(m.mbid) + '">' +
-            '<img src="' + esc(safeUrl(m.thumb)) + '" alt="" loading="lazy" data-hide-broken>' +
-            '<span><span class="mt">' + esc(m.title) + '</span><br><span class="ma">' + esc(m.artist) + '</span><br>' +
-            '<span class="mm">' + esc([m.year, m.label, m.catno, m.country, m.format].filter(Boolean).join(' · ')) + '</span></span>' +
-            '<span class="pick">This one</span></button>').join('') +
-          '<div class="row">' + (!other && (S.settings.recordType || 'vinyl') !== 'all' && !a.allKinds ? '<button class="btn" data-action="search-all-kinds">Not here? Show every kind of record</button>' : '') +
-          '<button class="btn" data-action="manual">None of these — I’ll type it in myself</button></div>';
-      }
-      case 'loading-edit': return loader('Opening the form…');
-      case 'error':
-        return '<h2>Something went wrong</h2><p style="font-size:1.1rem;margin:0">' + esc(a.msg) + '</p>' +
-          '<div class="row"><button class="btn primary" data-action="add-reset">Start again</button><button class="btn" data-action="manual">Type it in myself</button></div>';
-      case 'nothing':
-        return '<h2>Nothing was found</h2><p style="font-size:1.1rem;margin:0">' + esc(a.msg) + '</p>' +
-          '<div class="row">' + ((S.settings.recordType || 'vinyl') !== 'all' && !a.allKinds ? '<button class="btn" data-action="search-all-kinds">Search every kind of record</button>' : '') +
-          '<button class="btn" data-action="manual">Type it in myself</button></div>';
-      default:
-        return '<div class="empty start-empty"><div class="disc spin" aria-hidden="true"></div>' +
-          '<p>Your record will show up here. Pick it and we’ll fill in the songs, sleeve picture and value.</p></div>';
-    }
-  }
-
-  function setStage(stage, extra) {
-    const was = S.add.stage;
-    Object.assign(S.add, extra || {}, { stage });
-    const r = document.getElementById('add-right');
-    if (!r || S.view !== 'add') return;
-    r.innerHTML = addRight();
-    if (stage !== was && stage !== 'start') r.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  // One box for everything: a barcode (only digits, 8 or more), a catalog number
-  // (short, with digits, like "47-6604" or "LPM-1382"), or artist and title words.
-  function searchTries(t) {
-    const compact = t.replace(/[\s-]/g, '');
-    if (/^\d{8,14}$/.test(compact)) return [{ barcode: compact }, { catno: t }];
-    const words = t.split(/\s+/).length;
-    if (/\d/.test(t) && words <= 2 && t.length <= 16 && !/^(19|20)\d\d$/.test(t)) return [{ catno: t }, { text: t }];
-    const parts = t.split(/\s+[-–—]\s+/);
-    return parts.length === 2 ? [{ artist: parts[0], title: parts[1] }, { text: t }] : [{ text: t }];
-  }
-
-  function focusName() { const n = document.getElementById('addq'); if (n) n.focus(); }
-
-  async function runSearch(tries, notFoundMsg, allKinds) {
-    S.add.lastTries = tries; S.add.lastMsg = notFoundMsg; S.add.allKinds = !!allKinds;
-    if (allKinds) tries = tries.map(t => ({ ...t, recordType: 'all' }));
-    setStage('searching');
-    try {
-      for (const t of tries) {
-        const m = await api.search(t);
-        if (m && m.length) { setStage('matches', { matches: m }); return; }
-      }
-      setStage('nothing', { msg: notFoundMsg || 'Check the spelling, or try the number printed on the label.' });
-    } catch (e) { setStage('error', { msg: e.message }); }
-  }
-
-  // Choosing an album: get the songs and details (one quick look-up), open the form at once,
-  // then fill in the sleeve pictures and the value while the person is reading it.
-  // A "ticket" makes sure a slow answer can never jump in after they have moved on.
-  let ticket = 0;
-  async function pickMatch(mbid) {
-    if (S.add.busy) return;
-    S.add.busy = true;
-    const mine = ++ticket;
-    setStage('loading');
-    try {
-      const d = await api.details(mbid);
-      if (mine !== ticket || S.view !== 'add') return;
-      const rec = { ...d, list: S.add.forList, condition: 'vgp', haveCover: null };
-      openEditor(rec, { isNew: true, fromLookup: true });
-      fillInBackground();
-    } catch (e) {
-      if (mine === ticket && S.view === 'add') setStage('error', { msg: e.message });
-    } finally { S.add.busy = false; }
-  }
-
-  function fillInBackground() {
-    const E = S.edit;
-    if (!E) return;
-    const r = E.rec;
-    E.pending = { cover: !!(r.mbid || S.settings.hasDiscogs), value: !!S.settings.hasDiscogs };
-    refreshEditCovers(); refreshEditValue();
-    if (E.pending.cover) {
-      api.fetchCover(r).then(c => {
-        if (S.edit !== E) return;
-        if (c && c.coverFront && !E.userPickedFront) { r.coverFront = c.coverFront; r.frontUrl = c.frontUrl; r.coverSource = 'auto'; }
-        if (c && c.coverBack && !E.userPickedBack) { r.coverBack = c.coverBack; r.backUrl = c.backUrl; }
-        if (c && c.discogsId && !r.discogsId) r.discogsId = c.discogsId;
-      }).catch(() => {}).finally(() => { if (S.edit === E) { E.pending.cover = false; refreshEditCovers(); } });
-    }
-    if (E.pending.value) {
-      api.prices(r).then(p => {
-        if (S.edit !== E) return;
-        r.prices = p.prices; r.discogsId = p.discogsId || r.discogsId;
-      }).catch(e => { if (S.edit === E) r.priceError = e.message; })
-        .finally(() => { if (S.edit === E) { E.pending.value = false; refreshEditValue(); } });
-    }
-  }
-
-  async function openManual() {
-    setStage('loading-edit');
-    const rec = { list: S.add.forList, condition: 'vgp', haveCover: null, title: '', artist: '', format: typeInfo(S.settings.recordType || 'vinyl')[2] };
-    const typed = (S.add.name || '').trim();
-    const first = typed ? searchTries(typed)[0] : {};
-    if (first.barcode) rec.barcode = first.barcode;
-    else if (first.catno) rec.catno = first.catno;
-    else if (first.artist) { rec.artist = first.artist; rec.title = first.title; }
-    else rec.title = typed;
-    openEditor(rec, { isNew: true, fromLookup: false });
-  }
-
-  // ---------------- The full-page record form ----------------
-  function openEditor(rec, opts) {
-    S.edit = { rec: JSON.parse(JSON.stringify(rec)), isNew: !!opts.isNew, fromLookup: !!opts.fromLookup, dirty: false };
-    S.edit.songsText = songsToText(S.edit.rec.tracks);
-    go('edit');
-  }
-  function songsToText(tracks) {
-    return (tracks || []).map(t => [t.pos, t.title, t.length].filter(Boolean).join('   ')).join('\n');
-  }
+  function songsToText(tracks) { return (tracks || []).map(t => [t.pos, t.title, t.length].filter(Boolean).join('   ')).join('\n'); }
   function textToSongs(text) {
     return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
       const m = /^([A-Za-z]?\d{1,2}[a-z]?)[.)]?\s+(.+?)(?:\s+(\d{1,2}:\d{2}))?$/.exec(l);
@@ -667,132 +477,404 @@
       return t ? { side: '', pos: '', title: t[1], length: t[2] } : { side: '', pos: '', title: l, length: '' };
     });
   }
+  function markDirty() {
+    if (!S.edit) return;
+    S.edit.dirty = true;
+    const st = document.getElementById('save-state');
+    if (st) { st.className = 'state dirty'; st.textContent = 'You have changes that are not saved yet.'; }
+  }
 
-  function refreshEditCovers() { const c = document.getElementById('e-covers'); if (c && S.edit) c.innerHTML = editCoversHtml(S.edit.rec); }
-  function editCoversHtml(r) {
-    if (S.edit && S.edit.pending && S.edit.pending.cover) {
-      return '<div class="label">Picture sleeve</div><div class="cover cover-wait"><div class="disc" aria-hidden="true"></div><div>Finding the sleeve pictures…</div></div>';
+  // --- pieces shared by the record page and step 3 of "Add a record" ---
+  function picsHtml(r) {
+    const E = S.edit;
+    if (E && E.pending && E.pending.cover) {
+      return '<div class="pic"><div class="label">Picture sleeve</div><div class="cover cover-wait"><div class="disc" aria-hidden="true"></div><div>Finding the sleeve pictures…</div></div></div>';
     }
-    const front = safeUrl(r.frontUrl || r.photoUrl), back = safeUrl(r.backUrl);
-    const src = r.coverSource === 'photo' ? 'Your own photo' : (r.frontUrl ? 'Found automatically' : '');
-    return '<div class="label">Front of sleeve</div>' +
-      '<div data-drop="edit-front">' + (front ? '<img class="cover" src="' + esc(front) + '" alt="Front of sleeve">' : '<div class="cover cover-blank" aria-hidden="true"></div>') + '</div>' +
-      (src ? '<div class="small muted">' + esc(src) + '</div>' : '') +
-      '<div class="row">' + '<button class="btn" type="button" data-action="edit-photo" data-side="front">' + icon.folder + (front ? 'Change picture' : 'Choose a photo') + '</button>' +
-      '<button class="btn" type="button" data-action="edit-webcam" data-side="front">' + icon.camera + 'Webcam</button>' +
-      (!front && r.mbid ? '<button class="btn" type="button" data-action="edit-find-cover">' + icon.refresh + 'Find it for me</button>' : '') + '</div>' +
-      '<div class="label" style="margin-top:.6rem">Back of sleeve</div>' +
-      '<div data-drop="edit-back">' + (back ? '<img class="cover back-cover" src="' + esc(back) + '" alt="Back of sleeve">' : '<div class="cover cover-blank back-cover" aria-hidden="true"></div>') + '</div>' +
-      '<div class="row"><button class="btn" type="button" data-action="edit-photo" data-side="back">' + icon.folder + (back ? 'Change picture' : 'Choose a photo') + '</button>' +
-      '<button class="btn" type="button" data-action="edit-webcam" data-side="back">' + icon.camera + 'Webcam</button></div>' +
-      '<div class="small muted">You can also drag a photo onto a picture.</div>';
+    const front = safeUrl(r.frontUrl), back = safeUrl(r.backUrl);
+    const srcBadge = (url, src) => url ? (src === 'photo' ? badge('mine', 'Your photo') : badge('ref', 'Picture found online')) : '';
+    const one = (side, url, label, src) => '<div class="pic ' + side + '-pic"><div class="label">' + label + '</div>' +
+      '<div data-drop="' + side + '">' + (url ? '<button type="button" class="pic-btn" data-action="enlarge" data-url="' + attr(url) + '" data-cap="' + attr(label) + '" aria-label="Make the ' + attr(label.toLowerCase()) + ' bigger"><img class="cover" src="' + attr(url) + '" alt="' + attr(label + ' of ' + (r.title || 'this record')) + '"></button>'
+        : '<div class="cover cover-blank" aria-hidden="true"></div>') + '</div>' +
+      '<div class="cap">' + (url ? srcBadge(url, src) + '<span>Click the picture to make it bigger</span>' : '<span>No picture yet</span>') + '</div>' +
+      '<div class="row">' + btn({ action: 'photo-file', data: { side }, label: url ? 'Use my own photo' : 'Add a photo', icon: 'folder', cls: 'small' }) +
+      btn({ action: 'photo-cam', data: { side }, label: 'Webcam', icon: 'camera', cls: 'small' }) +
+      (!url && side === 'front' && (r.mbid || r.discogsId || S.settings.hasDiscogs) ? btn({ action: 'find-cover', label: 'Find it online', icon: 'search', cls: 'small' }) : '') + '</div></div>';
+    const photos = r.photoUrls || [];
+    return '<div class="pics">' + one('front', front, 'Front of the sleeve', r.coverSource) + one('back', back, 'Back of the sleeve', r.backSource) + '</div>' +
+      '<div class="pic" data-drop="photo"><div class="label">Your own photos</div><p class="small muted">Photos of the label, the record, or anything you want to remember. These are yours, not pictures from the internet.</p>' +
+      (photos.length ? '<div class="gallery">' + photos.map((p, i) => '<div class="g"><button type="button" class="pic-btn" data-action="enlarge" data-url="' + attr(safeUrl(p.url)) + '" data-cap="Your photo ' + (i + 1) + '" aria-label="Make your photo ' + (i + 1) + ' bigger"><img src="' + attr(safeUrl(p.url)) + '" alt="Your photo ' + (i + 1) + '"></button>' +
+        btn({ action: 'photo-remove', data: { name: p.name }, label: 'Remove', cls: 'small quiet' }) + '</div>').join('') + '</div>' : '') +
+      '<div class="row">' + btn({ action: 'photo-file', data: { side: 'photo' }, label: 'Add a photo', icon: 'folder', cls: 'small' }) + btn({ action: 'photo-cam', data: { side: 'photo' }, label: 'Webcam', icon: 'camera', cls: 'small' }) + '</div></div>';
   }
+  function refreshPics() { const b = document.getElementById('pics'); if (b && S.edit) b.innerHTML = picsHtml(S.edit.rec); }
 
-  function editValueHtml(r) {
-    if (S.edit && S.edit.pending && S.edit.pending.value) return '<div class="value-box"><div class="lbl">Value</div><div class="wait-line"><span class="disc mini" aria-hidden="true"></span>Checking the value on Discogs…</div></div>';
-    const v = valueInfo(r);
-    return '<div class="value-box"><div class="lbl">' + esc(v ? v.label : 'Value') + '</div>' +
-      (v ? '<div class="amt">' + esc(money(v.amount)) + '</div>' : '') +
-      valueNotes(r).map(t => '<div class="note">' + esc(t) + '</div>').join('') + '</div>';
+  function sleeveHtml(r) {
+    return '<p class="muted">The picture sleeve is the printed paper sleeve with the artwork, not the plain paper inner sleeve.</p>' +
+      choices({ label: 'Do you have the picture sleeve?', action: 'draft-choice', key: 'haveCover', value: r.haveCover === true ? 'true' : r.haveCover === false ? 'false' : 'null', cols: 3,
+        options: [{ v: 'true', label: 'Yes, I have it', cls: 'have' }, { v: 'false', label: 'No, I need one', cls: 'need' }, { v: 'null', label: 'Not sure' }] }) +
+      (r.haveCover === true ? '<div class="label" id="sc-l">What shape is the sleeve in? (optional)</div>' +
+        choices({ label: 'Sleeve condition', action: 'draft-choice', key: 'sleeveCondition', value: r.sleeveCondition || '', options: SLEEVE_COND }) : '');
   }
-
-  function choiceGroup(key, options, current, cols) {
-    return '<div class="choice-grid" style="grid-template-columns:repeat(' + (cols || options.length) + ',minmax(0,1fr))">' +
-      options.map(([v, label, cls]) => '<button type="button" class="choice' + (cls ? ' ' + cls : '') + '" data-action="edit-choice" data-k="' + key + '" data-v="' + v + '" aria-pressed="' + (String(current) === v) + '">' + esc(label) + '</button>').join('') + '</div>';
+  function conditionHtml(r) {
+    const c = condOf(r.condition);
+    return choices({ label: 'Record condition', action: 'draft-choice', key: 'condition', value: r.condition || 'vgp', options: COND.map(x => ({ v: x.v, label: x.label, desc: x.desc })) }) +
+      '<p class="small muted">Standard collector grade: <strong>' + esc(c.grade) + '</strong>. The condition is used to pick the right price.</p>';
   }
-
-  function renderEdit() {
-    const E = S.edit, r = E.rec;
-    const field = (id, label, v, ph, full) => '<div class="field' + (full ? ' full' : '') + '"><label for="e-' + id + '">' + label + '</label>' +
-      '<input id="e-' + id + '" name="' + id + '" class="input" value="' + esc(v || '') + '" placeholder="' + esc(ph || '') + '" autocomplete="off"></div>';
-    const title = E.isNew ? (E.fromLookup ? 'Check the details, then save' : 'Type in the details') : 'Edit record';
-    const sub = E.isNew && E.fromLookup ? 'We filled in what we found. Change anything that isn’t right.' : 'Fill in what you know. Only the title is needed.';
-    main.innerHTML = '<form data-form="edit" class="editor" novalidate>' +
-      '<div class="page-head"><div><h1>' + esc(title) + '</h1><div class="sub">' + esc(sub) + ' Nothing is saved until you press <strong>Save</strong>.</div></div></div>' +
-      '<div class="editor-grid">' +
-      '<section class="edit-covers" id="e-covers">' + editCoversHtml(r) + '</section>' +
-      '<div class="edit-main">' +
-      '<section class="edit-section"><div class="row" style="justify-content:space-between"><h2>About the record</h2>' +
-      '<button class="btn green-line" type="button" data-action="edit-find-online">' + icon.search + (r.mbid ? 'Look it up again online' : 'Find this record online') + '</button></div>' +
-      (r.importStatus === 'notFound' ? '<p class="check-note">This record came from your list but wasn’t found online automatically. Check the name and artist, then press “Find this record online”.</p>' : '') +
-      '<div class="fields">' +
-      field('title', 'Title (song or album)', r.title, 'For example: Hound Dog', true) + field('artist', 'Artist or band', r.artist, 'For example: Elvis Presley', true) +
-      field('year', 'Year', r.year, 'For example: 1956') + field('country', 'Country', r.country, 'For example: US') +
-      field('label', 'Record label', r.label, 'For example: RCA Victor') + field('catno', 'Catalog number', r.catno, 'On the spine or centre label') +
-      field('barcode', 'Barcode', r.barcode, 'Newer records only') + field('format', 'Format', r.format, 'For example: 12" Vinyl') +
-      '</div></section>' +
-      '<section class="edit-section"><h2>Where does it go?</h2>' + choiceGroup('list', [['collection', 'My records'], ['wish', 'My wish list']], r.list || 'collection') + '</section>' +
-      '<section class="edit-section" id="e-cover-q"' + (r.list === 'wish' ? ' hidden' : '') + '><h2>Do I have the picture sleeve for this record?</h2>' +
-      choiceGroup('haveCover', [['true', 'Yes, I have it', 'have'], ['false', 'No, I need one', 'need'], ['null', 'Not sure']], r.haveCover === true ? 'true' : r.haveCover === false ? 'false' : 'null') + '</section>' +
-      '<section class="edit-section"><h2>What shape is the record in?</h2>' + choiceGroup('condition', COND.map(c => [c.id, c.label]), r.condition || 'vgp', 4) + '</section>' +
-      '<section class="edit-section"><h2>Value</h2><div id="e-value">' + editValueHtml(r) + '</div>' +
-      '<div class="row">' + (S.settings.hasDiscogs ? '<button class="btn primary" type="button" data-action="edit-check-value">' + icon.refresh + 'Check the value now</button>' : '<button class="btn" type="button" data-view="settings">Set up values in Settings</button>') + '</div>' +
-      '<div class="field"><label for="e-myValue">Or type your own value</label><input id="e-myValue" name="myValue" class="input money" value="' + esc(r.myValue || '') + '" placeholder="$" inputmode="decimal" autocomplete="off">' +
-      '<div class="small muted">If you type a value here, it is used instead of the Discogs price.</div></div></section>' +
-      '<section class="edit-section"><h2>My notes</h2><div class="fields">' + field('paid', 'What I paid', r.paid, 'For example: $4 at a yard sale', true) +
-      '<div class="field full"><label for="e-notes">Notes</label><textarea id="e-notes" name="notes" class="input" placeholder="Where I got it, who gave it to me, any scratches…">' + esc(r.notes || '') + '</textarea></div></div></section>' +
-      '<section class="edit-section"><h2>Songs</h2><div class="field"><label for="e-songs">One song per line. You can start a line with its side and number, like <strong>A1</strong>, and end it with the length, like <strong>3:12</strong>.</label>' +
-      '<textarea id="e-songs" name="songs" class="input songs-box" placeholder="A1  Heartbreak Hotel  2:08">' + esc(E.songsText) + '</textarea></div></section>' +
-      '</div></div>' +
-      '<div class="save-bar"><span class="muted" id="e-dirty"></span>' +
-      '<button class="btn tall" type="button" data-action="edit-cancel">Cancel</button>' +
-      '<button class="btn yellow tall" type="submit">' + icon.check + 'Save</button></div></form>';
-    main.scrollTop = 0;
-    const t = document.getElementById('e-title'); if (t && !r.title) t.focus();
-  }
-
-  function readEditForm() {
-    const E = S.edit, r = E.rec, f = main.querySelector('form[data-form="edit"]');
-    if (!f) return r;
-    for (const k of ['title', 'artist', 'year', 'country', 'label', 'catno', 'barcode', 'format', 'paid', 'notes', 'myValue']) {
-      const el = f.elements[k]; if (el) r[k] = el.value.trim();
+  function valuationHtml(r, o = {}) {
+    const E = S.edit;
+    const hasKey = !!S.settings.hasDiscogs;
+    if (E && E.pending && E.pending.value) return '<div class="valuation"><div class="k">Estimated market value</div>' + '<div class="row"><span class="disc mini" aria-hidden="true"></span><span>Checking Discogs…</span></div></div>';
+    const m = market(r), p = r.prices || {}, note = p.note || '';
+    let why = '';
+    if (!m) {
+      if (!hasKey) why = 'Values come from Discogs. Add your free Discogs key in Settings to look them up.';
+      else if (!r.prices) why = 'The market value hasn’t been checked yet.';
+      else if (note.includes('noMatch')) why = 'Discogs couldn’t find this exact record. Check the title, artist and catalog number, then update again.';
+      else if (note.includes('noneForSale')) why = 'Nobody has this record for sale on Discogs right now, so there is no price to go by.';
+      else why = 'No price was found on Discogs.';
     }
-    const songs = f.elements.songs ? f.elements.songs.value : E.songsText;
-    if (songs.trim() !== E.songsText.trim()) { r.tracks = textToSongs(songs); E.songsText = songs; }
-    return r;
+    const days = p.checkedAt ? (Date.now() - Date.parse(p.checkedAt)) / 86400000 : 0;
+    const q = encodeURIComponent([r.artist, r.title].filter(Boolean).join(' '));
+    const dUrl = r.discogsId ? 'https://www.discogs.com/release/' + encodeURIComponent(r.discogsId) : 'https://www.discogs.com/search/?type=release&q=' + q;
+    const eUrl = 'https://www.ebay.com/sch/i.html?_nkw=' + q + '+record&LH_Sold=1&LH_Complete=1';
+    let html = '<div class="valuation" id="valuation"><div class="k">Estimated market value</div>' +
+      (m ? '<div class="big">' + esc(money(m.amount)) + '</div><p class="basis">' + esc(m.basis) + '</p>' : '<div class="big none">Not yet valued</div><p class="basis">' + esc(why) + '</p>') +
+      (p.checkedAt ? '<div class="meta"><span>Source: Discogs</span><span>Checked ' + esc(dateText(p.checkedAt)) + ' (' + esc(ago(p.checkedAt)) + ')</span></div>' : '') +
+      (m && days > 180 ? '<p class="basis"><strong>This price is more than six months old.</strong> Prices change, so it is worth updating.</p>' : '') +
+      (r.valueTriedAt ? '<p class="basis">The last update, ' + esc(dateText(r.valueTriedAt)) + ', found no newer price, so the last known value is kept.</p>' : '') +
+      (m && m.kind !== 'cond' && note.includes('needsSeller') ? '<p class="basis">For a price that matches the condition, fill in Seller Settings on the Discogs account once (see Settings).</p>' : '') +
+      '<div class="row">' + (hasKey ? btn({ action: 'update-value', label: 'Update estimated value', icon: 'refresh', id: 'upd-val' }) : btn({ view: 'settings', label: 'Set up values in Settings', icon: 'gear' })) +
+      btn({ action: 'open', data: { url: dUrl }, label: 'See it on Discogs' }) + btn({ action: 'open', data: { url: eUrl }, label: 'eBay sold prices' }) + '</div>' +
+      '<p class="disclaim">An estimate to guide you, not a guaranteed selling price. What a record sells for depends on the buyer, the exact pressing and its condition.</p></div>';
+    const conds = COND.filter(c => p[c.v] > 0);
+    if (conds.length) {
+      html += '<table class="price-table"><caption class="sr-only">Discogs suggested prices by condition</caption><thead><tr><th scope="col">Condition</th><th scope="col" class="num">Suggested price</th></tr></thead><tbody>' +
+        conds.map(c => '<tr' + (c.v === (r.condition || 'vgp') ? ' class="this"' : '') + '><td>' + esc(c.label) + (c.v === (r.condition || 'vgp') ? ' <strong>(yours)</strong>' : '') + '</td><td class="num">' + esc(money(p[c.v])) + '</td></tr>').join('') + '</tbody></table>';
+    }
+    if (p.forSale || p.anyForSale) html += '<p class="small muted">' + (p.forSale ? plural(p.forSale, 'copy', 'copies') + ' of this pressing for sale on Discogs' + (p.lowest ? ', from ' + money(p.lowest) : '') + '. ' : '') +
+      (p.anyForSale && !p.forSale ? plural(p.anyForSale, 'copy', 'copies') + ' of other versions for sale' + (p.anyLowest ? ', from ' + money(p.anyLowest) : '') + '.' : '') + '</p>';
+    if (!o.noMine) {
+      const mine = parseMoney(r.myValue);
+      html += '<div class="fields">' + field({ name: 'myValue', label: 'Your own valuation (optional)', value: r.myValue, placeholder: '$', inputmode: 'decimal', hint: 'If you type a value, it is the one counted in your total. Updating the market value never changes it.' }) +
+        field({ name: 'paid', label: 'What I paid (purchase price)', value: r.paid, placeholder: 'For example: $4 at a yard sale' }) + '</div>' +
+        '<p id="counted" class="small"><strong>Counted in your total:</strong> ' + (mine ? esc(money(mine)) + ' (your own value)' : m ? esc(money(m.amount)) + ' (the market estimate)' : 'nothing yet') + '</p>' +
+        (mine && m ? btn({ action: 'use-market', label: 'Use the market estimate instead of mine', cls: 'small quiet' }) : '');
+    }
+    return html;
   }
-  function refreshEditValue() { const box = document.getElementById('e-value'); if (box && S.edit) box.innerHTML = editValueHtml(S.edit.rec); }
-  function markDirty() { if (S.edit) { S.edit.dirty = true; const d = document.getElementById('e-dirty'); if (d) d.textContent = 'Not saved yet'; } }
+  function refreshValue() { const b = document.getElementById('value-body'); if (b && S.edit) b.innerHTML = valuationHtml(S.edit.rec); }
 
-  async function saveEditor() {
-    const r = readEditForm();
-    if (!r.title) { toast('Please type the title.', true); const t = document.getElementById('e-title'); if (t) t.focus(); return; }
+  function aboutFields(r, part) {
+    const f = (name, label, ph, full, hint) => field({ name, label, value: r[name], placeholder: ph, full, hint });
+    const main = f('title', 'Title (song or album)', 'For example: Hound Dog', true) + f('artist', 'Artist or band', 'For example: Elvis Presley', true);
+    const rest = f('year', 'Year', 'For example: 1956') + f('label', 'Record label', 'For example: RCA Victor') +
+      f('catno', 'Catalog number', 'On the label or spine, like 47-6604') + f('country', 'Country', 'For example: US') +
+      f('format', 'Format', 'For example: 7" Vinyl') + f('barcode', 'Barcode', 'Only on newer records') +
+      f('pressing', 'Pressing', 'For example: first pressing, reissue, promo copy', true);
+    return '<div class="fields">' + (part === 'main' ? main : part === 'rest' ? rest : main + rest) + '</div>';
+  }
+  function songsHtml(r) {
+    const E = S.edit;
+    let list = '';
+    if (r.tracks && r.tracks.length) {
+      let side = null;
+      list = '<ul class="songs">' + r.tracks.map(t => {
+        let h = '';
+        if (t.side !== side) { side = t.side; if (side) h += '<li class="side-name" aria-hidden="true">' + esc(side) + '</li>'; }
+        return h + '<li class="song"><span>' + esc((t.pos ? t.pos + '. ' : '') + t.title) + '</span><span class="len">' + esc(t.length) + '</span></li>';
+      }).join('') + '</ul>';
+    } else list = '<p class="muted">No songs listed yet.</p>';
+    const credits = r.credits && r.credits.length ? '<div><h3>From the sleeve</h3><dl class="facts">' + r.credits.map(c => '<dt>' + esc(c.role) + '</dt><dd>' + esc(c.name) + '</dd>').join('') + '</dl></div>' : '';
+    return list + credits + more('Change the song list', field({ name: 'songs', label: 'One song per line. You can start a line with its side and number, like A1, and end it with the length, like 3:12.', value: E ? E.songsText : '', multiline: true, rows: 12, placeholder: 'A1  Heartbreak Hotel  2:08' }));
+  }
+  function memoriesHtml(r) {
+    return '<div class="fields">' + field({ name: 'memWhere', label: 'Where I got it', value: r.memWhere, placeholder: 'For example: Ray’s Records, Buffalo, 1985' }) +
+      field({ name: 'memWho', label: 'Who gave it to me, or who I bought it from', value: r.memWho, placeholder: 'For example: a gift from Mom' }) +
+      field({ name: 'memories', label: 'Memories', value: r.memories, placeholder: 'The first time I heard it, who I played it for…', multiline: true, rows: 8, full: true }) + '</div>';
+  }
+
+  function renderRecord() {
+    const E = S.edit;
+    if (!E) { go(S.from || 'collection', { force: true }); return; }
+    const r = E.rec, wish = r.list === 'wish';
+    const backLabel = { collection: 'Back to My Collection', wish: 'Back to the Wish List', missing: 'Back to Missing Sleeves', value: 'Back to Collection Value' }[S.from] || 'Back to My Collection';
+    const chips = [r.year, r.format, [r.label, r.catno].filter(Boolean).join(' ')].filter(Boolean).map(x => '<span class="badge ref">' + esc(x) + '</span>').join('');
+    view.innerHTML =
+      '<div class="row no-print" style="margin-bottom:var(--s3)">' + btn({ action: 'back', label: backLabel, icon: 'back', cls: 'quiet' }) + '</div>' +
+      '<div class="rec-head"><div><p class="eyebrow">' + (wish ? 'On your wish list' : 'In your collection') + '</p><h1>' + esc(r.title || 'Untitled') + '</h1><p class="by">' + esc(r.artist || '') + '</p>' +
+      '<div class="chips">' + chips + (wish ? '' : sleeveBadge(r)) + checkBadge(r) + '</div></div>' +
+      '<div class="row">' + btn({ action: 'speak', label: 'Read it to me', icon: 'speaker', id: 'speak-btn' }) + '</div></div>' +
+      (r.importStatus === 'notFound' ? '<p class="check-note" style="margin-bottom:var(--s4)">This came from your imported list but wasn’t found online for sure. Check the title and artist below, then press “Find this record online”.</p>' : '') +
+      (wish ? '<div class="banner"><span><strong>Found this record?</strong> Move it to your collection.</span>' + btn({ action: 'got-it', label: 'I got it! Move it to my collection', icon: 'check', cls: 'gold tall' }) + '</div>' : '') +
+      '<div class="rec-grid"><aside class="rec-side" id="pics" aria-label="Pictures">' + picsHtml(r) + '</aside><div class="rec-main">' +
+      (wish ? '' : card('Picture sleeve', '<div id="sleeve-body">' + sleeveHtml(r) + '</div>', { id: 'c-sleeve' }) + card('Record condition', conditionHtml(r), { id: 'c-cond' })) +
+      card('Value', '<div id="value-body">' + valuationHtml(r) + '</div>', { id: 'c-value' }) +
+      card('About this record', aboutFields(r) + '<div class="row">' + btn({ action: 'find-online', label: r.mbid ? 'Look it up online again' : 'Find this record online', icon: 'search' }) + '</div>' +
+        '<p class="small muted">Looking it up again fills in the songs and details. Your condition, picture sleeve, value, notes and memories are kept.</p>', { id: 'c-about' }) +
+      card('Songs', songsHtml(r), { id: 'c-songs' }) +
+      card('My memories', memoriesHtml(r), { id: 'c-mem' }) +
+      card('Notes', field({ name: 'notes', label: 'Anything else you want to remember about this record', value: r.notes, multiline: true, rows: 8, full: true }), { id: 'c-notes' }) +
+      card('Move or remove', '<div class="row">' + (wish ? btn({ action: 'got-it', label: 'Move to my collection', icon: 'check' }) : btn({ action: 'to-wish', label: 'Move to my wish list', icon: 'heart' })) +
+        btn({ action: 'delete', label: 'Remove this record', icon: 'trash', cls: 'danger' }) + '</div>' +
+        '<p class="small muted">' + (r.addedAt ? 'Added ' + esc(dateText(r.addedAt)) + '. ' : '') + 'A removed record can be brought back with Undo for 30 days.</p>', { id: 'c-move' }) +
+      '</div></div>' + saveBar('Save changes', 'Undo changes');
+  }
+  function saveBar(saveLabel, undoLabel, extra) {
+    const E = S.edit;
+    return '<div class="save-bar no-print"><span id="save-state" class="state' + (E && E.dirty ? ' dirty' : '') + '" aria-live="polite">' +
+      (E && E.dirty ? 'You have changes that are not saved yet.' : (E && E.isNew ? 'Nothing is saved until you press Save.' : 'All changes are saved.')) + '</span>' +
+      (extra || '') + (undoLabel ? btn({ action: 'draft-undo', label: undoLabel, cls: 'tall' }) : '') + btn({ action: 'draft-save', label: saveLabel, icon: 'check', cls: 'gold tall' }) + '</div>';
+  }
+
+  async function saveDraft() {
+    const E = S.edit;
+    if (!E) return;
+    const r = E.rec;
+    for (const k of ['title', 'artist', 'year', 'label', 'catno', 'country', 'format', 'barcode', 'pressing', 'paid', 'myValue']) if (typeof r[k] === 'string') r[k] = r[k].trim();
+    if (!r.title && !r.artist) { fail('Please type at least the title or the artist, so you can find the record again.'); focusField('title'); return; }
+    if (r.myValue && !parseMoney(r.myValue)) { fail('Your own valuation should be a number, like 25 or $25. Leave it empty if you don’t want one.'); focusField('myValue'); return; }
+    if (E.songsText.trim() !== songsToText(r.tracks).trim()) r.tracks = textToSongs(E.songsText);
     if (r.importStatus === 'pending' && r.mbid) r.importStatus = '';
-    if (r.myValue && !parseMoney(r.myValue)) { toast('The value should be a number, like 25 or $25.', true); return; }
+    if (E.isNew) {
+      const key = CI.dupKey(r);
+      const dupe = S.records.find(x => CI.dupKey(x) === key);
+      if (dupe) {
+        const v = await modal('<h2>You may already have this one</h2><p>“' + esc(dupe.title) + '” by ' + esc(dupe.artist || 'unknown') + ' is already ' + (dupe.list === 'wish' ? 'on your wish list' : 'in your collection') +
+          (dupe.addedAt ? ' (added ' + esc(dateText(dupe.addedAt)) + ')' : '') + '. Add it again as another copy?</p><div class="row">' +
+          '<button class="btn primary tall" data-modal="add" data-first>Yes, add another copy</button><button class="btn tall" data-modal="open">Show me the one I have</button><button class="btn tall" data-modal="cancel">Go back</button></div>', { label: 'Possible duplicate' });
+        if (v === 'open') { S.edit = null; S.add = freshAdd(); openRecord(dupe.id, { from: dupe.list === 'wish' ? 'wish' : 'collection' }); return; }
+        if (v !== 'add') return;
+      }
+    }
+    const btnEl = view.querySelector('[data-action="draft-save"]');
+    if (btnEl) btnEl.disabled = true;
     try {
       const saved = await saveRec(r);
-      const wasNew = S.edit.isNew;
-      S.edit = null;
-      if (wasNew) S.add = freshAdd();
-      S.selId = saved.id; S.side = 'front'; S.filter = 'all'; S.q = '';
-      toast(wasNew ? (saved.list === 'wish' ? 'Added to your wish list' : 'Added to your records') : 'Saved');
-      go(saved.list === 'wish' ? 'wish' : 'records');
-    } catch (e) { toast(e.message, true); }
+      if (E.isNew) {
+        S.add = freshAdd(); S.edit = null;
+        toast(saved.list === 'wish' ? 'Added to your wish list' : 'Added to your collection');
+        openRecord(saved.id, { from: saved.list === 'wish' ? 'wish' : 'collection' });
+      } else {
+        S.edit = { rec: clone(saved), isNew: false, dirty: false, songsText: songsToText(saved.tracks) };
+        const y = window.scrollY; renderRecord(); updateNav(); window.scrollTo(0, y);
+        toast('Your changes are saved');
+      }
+    } catch (e) {
+      fail('Your changes could not be saved: ' + e.message + ' They are still on the screen, so you can try Save again.');
+      if (btnEl && btnEl.isConnected) btnEl.disabled = false;
+    }
+  }
+  function focusField(name) { const el = view.querySelector('[data-f="' + name + '"]'); if (el) { const d = el.closest('details'); if (d) d.open = true; el.focus(); } }
+
+  // ---------------- read aloud (uses the voices built into Windows) ----------------
+  function stopSpeaking() { try { speechSynthesis.cancel(); } catch (e) { /* none */ } setSpeakLabel(false); }
+  function speak(r) {
+    if (!('speechSynthesis' in window)) { fail('This computer has no reading voice installed.'); return; }
+    if (speechSynthesis.speaking) { stopSpeaking(); return; }
+    const v = valueInfo(r);
+    const parts = [(r.title || 'This record') + (r.artist ? ', by ' + r.artist + '.' : '.'),
+      r.year ? 'Released in ' + r.year + (r.label ? ' on ' + r.label : '') + '.' : (r.label ? 'On ' + r.label + '.' : ''),
+      v ? (v.source === 'mine' ? 'You valued it at ' : 'It is estimated to be worth about ') + money(v.amount) + '.' : 'It has not been valued yet.',
+      r.list !== 'wish' && r.haveCover === true ? 'You have the picture sleeve.' : '', r.list !== 'wish' && r.haveCover === false ? 'You still need a picture sleeve for this one.' : ''];
+    if (r.tracks && r.tracks.length) { let side = null; parts.push('The songs are:'); for (const t of r.tracks) { if (t.side && t.side !== side) { side = t.side; parts.push(side + '.'); } parts.push(t.title + '.'); } }
+    if (r.memories) parts.push('Your memories: ' + r.memories);
+    if (r.notes) parts.push('Your notes say: ' + r.notes);
+    const u = new SpeechSynthesisUtterance(parts.filter(Boolean).join(' '));
+    u.rate = S.settings.voiceRate || 0.9; u.lang = 'en-US';
+    u.onend = u.onerror = () => setSpeakLabel(false);
+    speechSynthesis.speak(u); setSpeakLabel(true);
+  }
+  function setSpeakLabel(on) { const b = document.getElementById('speak-btn'); if (b) b.querySelector('span').textContent = on ? 'Stop reading' : 'Read it to me'; }
+
+  // ================= Add a record: Find, Confirm, Save =================
+  const ADD_STEPS = [['Find the record', 'Search or type it in'], ['Is this your record?', 'Check it is the right one'], ['Save it', 'Add the details you know']];
+  const METHODS = [
+    ['name', 'Search by name', 'Type the artist and title', 'search'],
+    ['catno', 'Catalog number', 'The number on the label or spine', 'tag'],
+    ['barcode', 'Barcode', 'Type it, or scan it with a barcode reader', 'barcode'],
+    ['manual', 'Enter it myself', 'Type the details and add your own photos', 'pencil']
+  ];
+  function renderAdd() {
+    const a = S.add;
+    const wish = a.list === 'wish';
+    const head = '<div class="page-head"><div><h1>' + (wish ? 'Add to my wish list' : 'Add a record') + '</h1><p class="sub">Three short steps. You can stop at any time; nothing is saved until the last step.</p></div>' +
+      '<div class="view-ctl"><span class="label">This record goes in</span>' + segmented({ label: 'Where it goes', action: 'add-list', value: a.list, options: [{ v: 'collection', label: 'My collection' }, { v: 'wish', label: 'My wish list' }] }) + '</div></div>' +
+      stepper(a.step, ADD_STEPS);
+    if (a.step === 2) { view.innerHTML = head + confirmHtml(); return; }
+    if (a.step === 3) { view.innerHTML = head + saveStepHtml(); return; }
+    const m = METHODS.find(x => x[0] === a.method) || METHODS[0];
+    let panel;
+    if (a.method === 'manual') {
+      panel = '<p class="help-a">Type in what you know, and add photos of the sleeve and the label from your computer or the webcam. Only the title or the artist is needed.</p>' +
+        '<div class="row">' + btn({ action: 'add-manual', label: 'Start typing it in', icon: 'pencil', cls: 'gold tall' }) + '</div>';
+    } else {
+      const lab = { name: 'What record are you looking for?', catno: 'What number is printed on the label or spine?', barcode: 'What is the barcode number?' }[a.method];
+      const ph = { name: 'For example: Elvis Presley Hound Dog', catno: 'For example: 47-6604', barcode: 'For example: 0 7464-35445-1 1' }[a.method];
+      const hint = { name: 'The artist and the title together work best.', catno: 'Catalog numbers give the most exact match.', barcode: 'Barcodes are only on records made from about 1980 on. A barcode reader plugged into the computer types the number for you.' }[a.method];
+      panel = '<form class="field" data-form="search" role="search"><label for="addq">' + esc(lab) + '</label><div class="row" style="flex-wrap:nowrap">' +
+        '<div class="search big" style="flex:1">' + icon.search + '<input id="addq" type="search" value="' + attr(a.q) + '" placeholder="' + attr(ph) + '" autocomplete="off" aria-describedby="addq-hint"' + (a.method === 'barcode' ? ' inputmode="numeric"' : '') + '></div>' +
+        btn({ type: 'submit', label: 'Find it', icon: 'search', cls: 'primary tall' }) + '</div><span class="hint" id="addq-hint">' + esc(hint) + ' Searching for: <strong>' + esc(typeInfo(S.settings.recordType || 'vinyl')[1]) + '</strong>. </span>' +
+        '<div>' + btn({ view: 'settings', label: 'Change the kind of record', cls: 'small quiet' }) + '</div></form>';
+    }
+    view.innerHTML = head + '<h2 style="margin-bottom:var(--s2)">How would you like to find it?</h2>' +
+      '<div class="methods" role="group" aria-label="How to find it">' + METHODS.map(x => '<button type="button" class="method" data-action="add-method" data-v="' + x[0] + '" aria-pressed="' + (a.method === x[0]) + '">' +
+        '<span class="ic">' + icon[x[3]] + '</span><span class="tx"><strong>' + esc(x[1]) + '</strong><span>' + esc(x[2]) + '</span></span></button>').join('') + '</div>' +
+      '<p class="small muted" style="margin:var(--s2) 0 var(--s4)">Photos can’t look a record up by themselves. To use a photo, choose “Enter it myself” and add it there.</p>' +
+      card(m[1], panel, { id: 'c-method' }) +
+      '<section id="add-results" aria-live="polite" style="margin-top:var(--s4)">' + resultsHtml() + '</section>';
+    if (a.method !== 'manual' && a.stage === 'start') { const q = document.getElementById('addq'); if (q) q.focus(); }
+  }
+  function resultsHtml() {
+    const a = S.add;
+    const allBtn = (S.settings.recordType || 'vinyl') !== 'all' && !a.allKinds ? btn({ action: 'search-all', label: 'Search every kind of record' }) : '';
+    switch (a.stage) {
+      case 'searching': return loader('Searching for your record… This can take a few seconds.');
+      case 'loading': return loader('Getting the details of that record…');
+      case 'matches': {
+        const other = a.matches[0] && a.matches[0].otherType;
+        return card('Which one is yours?', (other ? '<p class="check-note">No ' + esc(typeInfo(S.settings.recordType || 'vinyl')[1].toLowerCase()) + ' were found, so here are other kinds. Check the format on each one.</p>'
+          : '<p class="muted">Records were made in many versions. Pick the one whose label, year and number match yours. You’ll see it bigger on the next step.</p>') +
+          '<div class="matches">' + a.matches.map(m => '<button type="button" class="match" data-action="pick-match" data-id="' + attr(m.mbid) + '">' +
+            (safeUrl(m.thumb) ? '<img src="' + attr(safeUrl(m.thumb)) + '" alt="" loading="lazy" data-hide-broken>' : '<span class="ph" aria-hidden="true"></span>') +
+            '<span><span class="mt">' + esc(m.title) + '</span><br><span class="ma">' + esc(m.artist) + '</span><br><span class="mm">' + esc([m.year, m.label, m.catno, m.country, m.format].filter(Boolean).join(' · ')) + '</span></span>' +
+            '<span class="pick">Choose ›</span></button>').join('') + '</div>' +
+          '<div class="row">' + (other ? '' : allBtn) + btn({ action: 'add-manual', label: 'None of these. I’ll type it in myself', icon: 'pencil' }) + '</div>', { id: 'c-matches' });
+      }
+      case 'nothing': return card('Nothing was found', '<p class="help-a">' + esc(a.msg) + '</p><div class="row">' + allBtn + btn({ action: 'add-manual', label: 'Type it in myself', icon: 'pencil' }) + '</div>', { id: 'c-none' });
+      case 'error': return card('The search didn’t work', '<p class="help-a">' + esc(a.msg) + '</p><div class="row">' + btn({ action: 'search-again', label: 'Try again', icon: 'refresh', cls: 'primary' }) + btn({ action: 'add-manual', label: 'Type it in myself', icon: 'pencil' }) + '</div>', { id: 'c-err' });
+      default: return '';
+    }
+  }
+  function setStage(stage, extra) {
+    Object.assign(S.add, extra || {}, { stage });
+    const box = document.getElementById('add-results');
+    if (!box || S.view !== 'add' || S.add.step !== 1) return;
+    box.innerHTML = resultsHtml();
+    if (stage !== 'start') box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const h = box.querySelector('h2'); if (h && (stage === 'matches' || stage === 'nothing' || stage === 'error')) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }
+  function searchTries(t, method) {
+    const compact = t.replace(/[\s-]/g, '');
+    if (method === 'barcode') return [{ barcode: compact }, { catno: t }];
+    if (method === 'catno') return [{ catno: t }, { text: t }];
+    if (/^\d{8,14}$/.test(compact)) return [{ barcode: compact }, { catno: t }];
+    const parts = t.split(/\s+[-–—]\s+/);
+    return parts.length === 2 ? [{ artist: parts[0], title: parts[1] }, { text: t }] : [{ text: t }];
+  }
+  async function runSearch(allKinds) {
+    const a = S.add;
+    let tries = searchTries(a.q, a.method);
+    a.allKinds = !!allKinds;
+    if (allKinds) tries = tries.map(t => ({ ...t, recordType: 'all' }));
+    const mine = ++ticket;
+    setStage('searching');
+    try {
+      for (const t of tries) {
+        const m = await api.search(t);
+        if (mine !== ticket) return;
+        if (m && m.length) { setStage('matches', { matches: m }); return; }
+      }
+      setStage('nothing', { msg: a.method === 'name' ? 'Check the spelling, or try the number printed on the label.' : 'Check the number, or try searching by name instead.' });
+    } catch (e) { if (mine === ticket) setStage('error', { msg: e.message }); }
+  }
+  async function pickMatch(mbid) {
+    const a = S.add;
+    if (a.busy) return;
+    a.busy = true;
+    const mine = ++ticket;
+    const m = a.matches.find(x => x.mbid === mbid) || {};
+    setStage('loading');
+    try {
+      const d = await api.details(mbid);
+      if (mine !== ticket || S.view !== 'add') return;
+      a.pick = { ...d, thumb: m.thumb, otherType: !!m.otherType };
+      a.step = 2; render(); window.scrollTo(0, 0);
+    } catch (e) { if (mine === ticket) setStage('error', { msg: e.message }); }
+    finally { a.busy = false; }
+  }
+  function confirmHtml() {
+    const d = S.add.pick || {};
+    const facts = [['Title', d.title], ['Artist', d.artist], ['Year', d.year], ['Label', d.label], ['Catalog number', d.catno], ['Country', d.country], ['Format', d.format],
+      ['Songs', d.tracks && d.tracks.length ? plural(d.tracks.length, 'song') : '']].filter(x => x[1]);
+    return '<section class="card"><div class="confirm">' + (safeUrl(d.thumb) ? '<img class="cover" src="' + attr(safeUrl(d.thumb)) + '" alt="Sleeve of ' + attr(d.title) + '" data-hide-broken>' : '<div class="cover cover-blank" aria-hidden="true"></div>') +
+      '<div style="display:flex;flex-direction:column;gap:var(--s3)"><h2 class="q">Is this your record?</h2>' +
+      '<dl>' + facts.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' +
+      (d.otherType ? '<p class="check-note">This is a different kind of record from the one you usually search for. Check the format.</p>' : '') +
+      '<p class="muted">Compare the label and the catalog number with your record. The same song was often pressed many times.</p>' +
+      '<div class="row">' + btn({ action: 'confirm-yes', label: 'Yes, this is my record', icon: 'check', cls: 'gold tall' }) + btn({ action: 'confirm-no', label: 'No, show me the list again', icon: 'back', cls: 'tall' }) + '</div>' +
+      '<div>' + btn({ action: 'add-manual', label: 'None of them are mine. I’ll type it in myself', cls: 'small quiet' }) + '</div></div></div></section>';
+  }
+  function startSave(rec, fromLookup) {
+    S.edit = { rec, isNew: true, fromLookup, dirty: false, songsText: songsToText(rec.tracks) };
+    S.add.step = 3;
+    render(); window.scrollTo(0, 0);
+    if (fromLookup) fillInBackground(); else focusField('title');
+  }
+  function fillInBackground() {
+    const E = S.edit;
+    if (!E) return;
+    const r = E.rec;
+    E.pending = { cover: !!(r.mbid || S.settings.hasDiscogs), value: !!S.settings.hasDiscogs };
+    refreshPics(); refreshValue();
+    if (E.pending.cover) {
+      api.fetchCover(r).then(c => {
+        if (S.edit !== E || !c) return;
+        if (c.coverFront && !E.userPickedFront) { r.coverFront = c.coverFront; r.frontUrl = c.frontUrl; r.coverSource = 'auto'; }
+        if (c.coverBack && !E.userPickedBack) { r.coverBack = c.coverBack; r.backUrl = c.backUrl; r.backSource = 'auto'; }
+        if (c.discogsId && !r.discogsId) r.discogsId = c.discogsId;
+      }).catch(() => {}).finally(() => { if (S.edit === E) { E.pending.cover = false; refreshPics(); } });
+    }
+    if (E.pending.value) {
+      api.prices(r).then(p => { if (S.edit === E) Object.assign(r, mergePrices(r, p)); })
+        .catch(e => { if (S.edit === E) fail('The value could not be checked just now: ' + e.message + ' You can update it later from the record.', { key: 'val' }); })
+        .finally(() => { if (S.edit === E) { E.pending.value = false; refreshValue(); } });
+    }
+  }
+  function saveStepHtml() {
+    const E = S.edit, r = E.rec, wish = r.list === 'wish';
+    return '<div class="rec-grid"><aside class="rec-side" id="pics" aria-label="Pictures">' + picsHtml(r) + '</aside><div class="rec-main">' +
+      card(E.fromLookup ? 'Check the details' : 'Type in the details', '<p class="muted">' + (E.fromLookup ? 'We filled in what we found. Change anything that isn’t right.' : 'Only the title or the artist is needed. You can fill in the rest later.') + '</p>' +
+        aboutFields(r, 'main') + more('More details', aboutFields(r, 'rest'), { hint: 'year, label, catalog number, pressing', open: !E.fromLookup }), { id: 'c-about' }) +
+      (wish ? '' : card('Do you have the picture sleeve?', '<div id="sleeve-body">' + sleeveHtml(r) + '</div>', { id: 'c-sleeve' }) + card('What condition is the record in?', conditionHtml(r), { id: 'c-cond' })) +
+      card('Value', '<div id="value-body">' + valuationHtml(r) + '</div>', { id: 'c-value' }) +
+      more('My memories', memoriesHtml(r), { hint: 'optional', id: 'm-mem' }) +
+      more('Songs', songsHtml(r), { hint: E.rec.tracks && E.rec.tracks.length ? plural(E.rec.tracks.length, 'song') : 'optional', id: 'm-songs' }) +
+      more('Notes', field({ name: 'notes', label: 'Anything else to remember', value: r.notes, multiline: true, rows: 6, full: true }), { hint: 'optional', id: 'm-notes' }) +
+      '</div></div>' + saveBar(wish ? 'Save to my wish list' : 'Save this record', '', btn({ action: 'save-back', label: 'Back', icon: 'back', cls: 'tall' }) + btn({ action: 'add-cancel', label: 'Cancel', cls: 'tall quiet' }));
+  }
+  function newRecord(extra) {
+    return { list: S.add.list, condition: 'vgp', haveCover: null, title: '', artist: '', format: typeInfo(S.settings.recordType || 'vinyl')[2], tracks: [], credits: [], photos: [], photoUrls: [], ...extra };
+  }
+  function openManual() {
+    const a = S.add, typed = (a.q || '').trim(), extra = {};
+    if (typed) {
+      const first = searchTries(typed, a.method === 'manual' ? 'name' : a.method)[0];
+      if (first.barcode) extra.barcode = first.barcode; else if (first.catno) extra.catno = first.catno;
+      else if (first.artist) { extra.artist = first.artist; extra.title = first.title; } else extra.title = typed;
+    }
+    startSave(newRecord(extra), false);
   }
 
-  // From the form: search with what's typed, let the person pick, then fill in songs, details,
-  // pictures and value. What they chose themselves (shape, picture sleeve, notes, value) is kept.
+  // From the record page: search with what is typed, let him pick, then fill in songs and details.
+  // What he chose himself (condition, picture sleeve, notes, memories, values) is always kept.
   async function findOnline() {
-    const E = S.edit, r = readEditForm();
-    if (!r.title && !r.catno && !r.barcode) { toast('Please type the album name first.', true); return; }
-    const p = modal('<h2>Looking for “' + esc(r.title || r.catno || r.barcode) + '”…</h2><div id="fo-body">' + loader('Searching the music database…') + '</div>' +
-      '<div class="row"><button class="btn" data-modal="cancel">Cancel</button></div>', { wide: true });
+    const E = S.edit, r = E.rec;
+    if (!r.title && !r.catno && !r.barcode) { fail('Please type the title first, then press “Find this record online” again.'); focusField('title'); return; }
+    const p = modal('<h2>Looking for “' + esc(r.title || r.catno || r.barcode) + '”</h2><div id="fo-body">' + loader('Searching the music database…') + '</div>' +
+      '<div class="row"><button class="btn tall" data-modal="cancel" data-first>Cancel</button></div>', { cls: 'wide', label: 'Find this record online' });
     const tries = [];
     if (r.barcode) tries.push({ barcode: r.barcode });
     if (r.catno) tries.push({ catno: r.catno });
     if (r.title && r.artist) tries.push({ artist: r.artist, title: r.title });
     if (r.title) tries.push({ text: [r.artist, r.title].filter(Boolean).join(' ') });
-    let matches = [];
-    try {
-      for (const t of tries) { matches = await api.search(t); if (matches.length) break; }
-    } catch (e) { matches = []; toast(e.message, true); }
+    let matches = [], err = '';
+    try { for (const t of tries) { matches = await api.search(t); if (matches.length) break; } } catch (e) { matches = []; err = e.message; }
     const body = document.getElementById('fo-body');
     if (body) body.innerHTML = matches.length
-      ? (matches[0].otherType ? '<p class="check-note" style="margin-bottom:.6rem">No ' + esc(typeInfo(S.settings.recordType || 'vinyl')[1].toLowerCase()) + ' were found, so here are other kinds. Check the format.</p>'
-        : '<p class="muted" style="margin:0 0 .6rem">Pick the one that matches your label and year.</p>') + matches.map(m => '<button class="match" data-modal="pick:' + esc(m.mbid) + '">' +
-        '<img src="' + esc(safeUrl(m.thumb)) + '" alt="" loading="lazy" data-hide-broken><span><span class="mt">' + esc(m.title) + '</span><br><span class="ma">' + esc(m.artist) + '</span><br>' +
-        '<span class="mm">' + esc([m.year, m.label, m.catno, m.country, m.format].filter(Boolean).join(' · ')) + '</span></span><span class="pick">This one</span></button>').join('')
-      : '<p>Nothing was found. Check the spelling of the album and artist, or add the catalog number, and try again.</p>';
+      ? '<p class="muted" style="margin-bottom:.6rem">Pick the one that matches your label and number.</p><div class="matches">' + matches.map(m => '<button class="match" data-modal="pick:' + attr(m.mbid) + '">' +
+        (safeUrl(m.thumb) ? '<img src="' + attr(safeUrl(m.thumb)) + '" alt="" loading="lazy" data-hide-broken>' : '<span class="ph" aria-hidden="true"></span>') +
+        '<span><span class="mt">' + esc(m.title) + '</span><br><span class="ma">' + esc(m.artist) + '</span><br><span class="mm">' + esc([m.year, m.label, m.catno, m.country, m.format].filter(Boolean).join(' · ')) + '</span></span><span class="pick">Choose ›</span></button>').join('') + '</div>'
+      : '<p>' + esc(err || 'Nothing was found. Check the spelling of the title and artist, or add the catalog number, and try again.') + '</p>';
     modalWrap.querySelectorAll('img[data-hide-broken]').forEach(i => i.addEventListener('error', () => { i.style.visibility = 'hidden'; }));
     const v = await p;
     if (!v || !v.startsWith('pick:') || S.edit !== E) return;
@@ -806,151 +888,252 @@
       if (d.discogsId) r.discogsId = d.discogsId;
       r.importStatus = '';
       E.songsText = songsToText(r.tracks);
-      E.dirty = true;
-      renderEdit(); markDirty();
+      const y = window.scrollY; render(); window.scrollTo(0, y); markDirty();
       fillInBackground();
-    } catch (e) { toast(e.message, true); }
+      notify('The details were filled in. Check them, then press “Save changes”.', { key: 'found' });
+    } catch (e) { fail(e.message); }
   }
 
-  async function cancelEditor() {
-    const E = S.edit;
-    if (E && (E.dirty || E.isNew) && !(await confirmBox(E.isNew ? 'Leave without adding this record?' : 'Leave without saving your changes?', 'Yes, leave', 'No, stay here'))) return;
-    const back = E && E.isNew ? 'add' : (E && E.rec.list === 'wish' ? 'wish' : 'records');
-    S.edit = null;
-    if (back === 'add' && S.add.stage === 'loading-edit') S.add.stage = 'start';
-    go(back);
+  // ================= update values (one record, or all of them) =================
+  async function updateOneValue() {
+    const E = S.edit; if (!E) return;
+    const r = E.rec;
+    if (!r.title && !r.catno && !r.barcode) { fail('Please type the title first.'); return; }
+    const b = document.getElementById('upd-val'); if (b) { b.disabled = true; b.querySelector('span').textContent = 'Checking Discogs…'; }
+    try {
+      const res = await api.prices(r);
+      if (S.edit !== E) return;
+      const merged = mergePrices(r, res);
+      Object.assign(r, merged);
+      if (!E.isNew) { const stored = byId(r.id); if (stored) await saveRec({ ...stored, ...merged }); }
+      refreshValue();
+      if (hasPrice(res && res.prices)) toast('The value is updated');
+      else notify(merged.valueTriedAt ? 'No newer price was found, so the last known value is kept.' : 'No price was found on Discogs for this record.', { key: 'val' });
+    } catch (e) {
+      fail('The value could not be updated: ' + e.message + ' Nothing was changed.', { key: 'val' });
+      refreshValue();
+    }
+  }
+  async function runValueJob(ids) {
+    if (S.valJob && !S.valJob.done) return;
+    const J = S.valJob = { ids, i: 0, found: 0, none: 0, failed: 0, stop: false, done: false, started: Date.now() };
+    if (S.view === 'value') renderValue();
+    for (; J.i < J.ids.length; J.i++) {
+      if (J.stop) break;
+      const r = byId(J.ids[J.i]);
+      if (!r) continue;
+      J.current = [r.artist, r.title].filter(Boolean).join(' – ');
+      updateJob();
+      try {
+        const res = await api.prices(r);
+        const cur = byId(r.id) || r;
+        await saveRec({ ...cur, ...mergePrices(cur, res) });
+        hasPrice(res && res.prices) ? J.found++ : J.none++;
+      } catch (e) {
+        J.failed++;
+        if (/key|internet|connect|offline/i.test(e.message)) { J.error = e.message; break; }
+      }
+      await new Promise(res => setTimeout(res, 300));
+    }
+    J.done = true; J.current = '';
+    if (J.error) fail('Updating values stopped: ' + J.error + ' The values already found are saved. You can start again later.', { key: 'valjob', sticky: true });
+    else notify((J.stop ? 'Stopped updating values. ' : 'Finished updating values. ') + plural(J.found, 'record') + ' got a price' + (J.none ? ', ' + J.none.toLocaleString() + ' had none on Discogs (old values kept)' : '') + '.', { key: 'valjob', sticky: true });
+    render();
+  }
+  function updateJob() {
+    const box = document.getElementById('val-job');
+    const J = S.valJob;
+    if (!box || !J) return;
+    const pct = J.ids.length ? Math.round(J.i / J.ids.length * 100) : 100;
+    const per = J.i ? (Date.now() - J.started) / J.i / 60000 : 0;
+    box.innerHTML = '<h2>' + (J.done ? 'Value update finished' : 'Updating values…') + '</h2>' +
+      '<div class="bar" role="progressbar" aria-label="Values checked" aria-valuemin="0" aria-valuemax="' + J.ids.length + '" aria-valuenow="' + J.i + '"><div style="width:' + pct + '%"></div></div>' +
+      '<p class="run-line"><strong>' + J.i.toLocaleString() + ' of ' + J.ids.length.toLocaleString() + '</strong>' + (!J.done && per ? ' · ' + minutes(per * (J.ids.length - J.i)) + ' left' : '') + '</p>' +
+      (J.current ? '<p class="run-now"><span class="disc mini" aria-hidden="true"></span>Now: ' + esc(J.current) + '</p>' : '') +
+      '<p>' + plural(J.found, 'price') + ' found · ' + J.none.toLocaleString() + ' with no price (old value kept)' + (J.failed ? ' · ' + J.failed + ' could not be checked' : '') + '</p>' +
+      (!J.done ? '<div class="row">' + btn({ action: 'val-stop', label: 'Stop for now', cls: 'tall' }) + '</div><p class="muted">You can keep using the app while this runs. Discogs allows about one look-up a second, so large collections take a while.</p>' : '');
   }
 
-  // ---------------- Import a list (CSV) ----------------
-  const CI = window.CsvImport;
+  // ================= Collection Value =================
+  function renderValue() {
+    const col = collection();
+    const valued = col.filter(r => amountFor(r) != null);
+    const total = valued.reduce((t, r) => t + amountFor(r), 0);
+    const mineRs = valued.filter(r => valueInfo(r).source === 'mine');
+    const mineTotal = mineRs.reduce((t, r) => t + amountFor(r), 0);
+    const paidRs = col.filter(r => parseMoney(r.paid));
+    const paidTotal = paidRs.reduce((t, r) => t + parseMoney(r.paid), 0);
+    const pct = col.length ? Math.round(valued.length / col.length * 100) : 0;
+    const top = sortRecords(valued.slice(), 'value').slice(0, 10);
+    const none = col.filter(r => amountFor(r) == null);
+    const checked = col.filter(r => r.prices && r.prices.checkedAt);
+    const oldest = checked.length ? checked.reduce((a, r) => (r.prices.checkedAt < a ? r.prices.checkedAt : a), checked[0].prices.checkedAt) : '';
+    const J = S.valJob;
+    let html = '<div class="page-head"><div><h1>Collection Value</h1><p class="sub">Prepared ' + esc(dateText(new Date().toISOString())) + '</p></div><div class="row no-print">' +
+      btn({ action: 'print-list', data: { v: 'value' }, label: 'Print the value list', icon: 'print', cls: 'tall' }) + btn({ action: 'csv', label: 'Save as a spreadsheet', icon: 'sheet', cls: 'tall' }) + '</div></div>' +
+      '<div class="stats"><div class="stat feature"><div class="n">' + (valued.length ? esc(money(total)) : 'Not yet valued') + '</div><div class="l">Total estimated value</div></div>' +
+      '<div class="stat"><div class="n">' + valued.length.toLocaleString() + ' of ' + col.length.toLocaleString() + '</div><div class="l">records have a value (' + pct + '%)</div><div class="coverage" aria-hidden="true"><div style="width:' + pct + '%"></div></div></div>' +
+      '<div class="stat"><div class="n">' + esc(money(mineTotal) || '$0') + '</div><div class="l">from your own values (' + plural(mineRs.length, 'record') + ')</div></div>' +
+      '<div class="stat"><div class="n">' + esc(money(total - mineTotal) || '$0') + '</div><div class="l">from Discogs estimates (' + plural(valued.length - mineRs.length, 'record') + ')</div></div>' +
+      (paidRs.length ? '<div class="stat"><div class="n">' + esc(money(paidTotal)) + '</div><div class="l">what you paid (' + plural(paidRs.length, 'record') + ' with a price)</div></div>' : '') + '</div>' +
+      '<p class="muted" style="margin-bottom:var(--s4)">The total only counts records that have a value. ' + plural(none.length, 'record') + (none.length === 1 ? ' is' : ' are') + ' not valued yet, so the real value of the collection is higher. ' +
+      'Values are estimates to guide you, not guaranteed selling prices.</p>';
+    const job = J ? '<section class="panel wide-panel" id="val-job" aria-live="polite"></section>' : '';
+    const noKey = !S.settings.hasDiscogs;
+    const missingIds = none.map(r => r.id);
+    const allIds = sortRecords(col.slice(), 'artist').sort((a, b) => String((a.prices && a.prices.checkedAt) || '').localeCompare(String((b.prices && b.prices.checkedAt) || ''))).map(r => r.id);
+    html += job + card('Update the values', noKey ? '<p>Values come from Discogs, the biggest record marketplace. Add the free Discogs key in Settings first.</p><div class="row">' + btn({ view: 'settings', label: 'Open Settings', icon: 'gear', cls: 'primary' }) + '</div>'
+      : '<p>Each record is looked up on Discogs. Your own values are never changed, and if a record has no new price, its last known value is kept.' + (oldest ? ' The oldest price was checked ' + esc(ago(oldest)) + '.' : '') + '</p>' +
+      '<div class="row">' + btn({ action: 'val-run', data: { v: 'missing' }, label: 'Value the ' + plural(missingIds.length, 'record') + ' with no value', icon: 'refresh', cls: 'primary tall', disabled: !missingIds.length || (J && !J.done) }) +
+      btn({ action: 'val-run', data: { v: 'all' }, label: 'Update every record, oldest first', icon: 'refresh', cls: 'tall', disabled: J && !J.done }) + '</div>' +
+      '<p class="small muted">Valuing the records with no value takes ' + minutes(missingIds.length * 4 / 60) + '. You can stop at any time and carry on another day.</p>', { id: 'c-upd' });
+    html += '<div style="height:var(--s4)"></div>' + card('Most valuable records', top.length ? '<div class="toplist">' + top.map((r, i) => '<button type="button" data-action="open-rec-from-value" data-id="' + attr(r.id) + '"><span class="rank">' + (i + 1) + '</span>' + coverImg(r, 'cover') +
+      '<span><strong>' + esc(r.title) + '</strong><br><span class="muted">' + esc([r.artist, r.year].filter(Boolean).join(' · ')) + '</span></span><span class="money"><strong>' + esc(money(amountFor(r))) + '</strong><br><span class="small muted">' + (valueInfo(r).source === 'mine' ? 'your value' : 'estimate') + '</span></span></button>').join('') + '</div>' : '<p class="muted">No records have a value yet.</p>', { id: 'c-top' });
+    if (none.length) html += '<div style="height:var(--s4)"></div>' + card('Not yet valued', '<p>' + plural(none.length, 'record') + (none.length === 1 ? ' has' : ' have') + ' no value yet. You can value them all with the button above, or type your own value on any record.</p><div class="row">' +
+      btn({ action: 'show-novalue', label: 'Show the records with no value', icon: 'search' }) + '</div>', { id: 'c-none' });
+    view.innerHTML = html;
+    updateJob();
+  }
+
+  // ================= printable lists =================
+  function renderPrint() {
+    const kind = S.printKind;
+    const date = dateText(new Date().toISOString());
+    const rs = sortRecords((kind === 'wish' ? wishes() : kind === 'missing' ? collection().filter(r => r.haveCover === false) : collection()).slice(), 'artist');
+    const titles = { collection: 'Record collection inventory', value: 'Record collection value list', missing: 'Picture sleeves still needed', wish: 'Wish list' };
+    const valued = rs.filter(r => amountFor(r) != null);
+    const total = valued.reduce((t, r) => t + amountFor(r), 0);
+    const lab = r => esc([r.label, r.catno].filter(Boolean).join(' '));
+    let head, row, foot = '';
+    if (kind === 'missing') {
+      head = '<th>Artist</th><th>Title</th><th>Year</th><th>Label and number</th><th>Found it</th>';
+      row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td aria-label="Box to tick on paper">☐</td>';
+    } else if (kind === 'wish') {
+      head = '<th>Artist</th><th>Title</th><th>Year</th><th>Label and number</th><th class="num">Estimated value</th>';
+      row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td class="num" data-l="Value">' + esc(amountFor(r) != null ? money(amountFor(r)) : 'Not yet valued') + '</td>';
+    } else {
+      head = '<th>Artist</th><th>Title</th><th>Year</th><th>Label and number</th><th>Condition</th><th>Picture sleeve</th><th class="num">Value</th>';
+      row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td data-l="Condition">' + esc(condLabel(r.condition)) + '</td>' +
+        '<td data-l="Picture sleeve">' + (r.haveCover === true ? 'Have it' : r.haveCover === false ? 'Needed' : 'Not marked') + '</td><td class="num" data-l="Value">' + esc(amountFor(r) != null ? money(amountFor(r)) + (valueInfo(r).source === 'mine' ? '' : ' (est.)') : 'Not yet valued') + '</td>';
+      foot = '<tfoot><tr><td colspan="6">Total of ' + plural(valued.length, 'valued record') + ' (' + (rs.length - valued.length).toLocaleString() + ' not yet valued)</td><td class="num">' + esc(money(total) || '$0') + '</td></tr></tfoot>';
+    }
+    view.innerHTML = '<div class="row no-print" style="margin-bottom:var(--s4)">' + btn({ action: 'print-back', label: 'Back', icon: 'back', cls: 'quiet tall' }) +
+      btn({ action: 'print', label: 'Print', icon: 'print', cls: 'primary tall' }) + btn({ action: 'pdf', data: { name: titles[kind] }, label: 'Save as a PDF', cls: 'tall' }) + '</div>' +
+      '<div class="page-head"><div><h1>' + esc(titles[kind]) + '</h1><p class="sub">Killion’s Record Shelf · ' + esc(date) + ' · ' + plural(rs.length, 'record') + (kind === 'collection' || kind === 'value' ? ' · estimated value ' + esc(money(total) || '$0') : '') + '</p></div></div>' +
+      (rs.length ? '<table class="report-table stack"><thead><tr>' + head + '</tr></thead><tbody>' + rs.map(r => '<tr>' + row(r) + '</tr>').join('') + '</tbody>' + foot + '</table>' : '<p class="muted">Nothing on this list.</p>') +
+      (kind !== 'missing' ? '<p class="muted small" style="margin-top:var(--s3)">Values marked “est.” are Discogs estimates; the others are your own values. They are a guide, not an appraisal.</p>' : '');
+  }
+  function csv() {
+    const cell = v => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ['Artist', 'Title', 'Year', 'Label', 'Catalog number', 'Barcode', 'Country', 'Format', 'Pressing', 'List', 'Condition', 'Have picture sleeve', 'Sleeve condition',
+      'Value counted (USD)', 'Value source', 'My own value', 'Discogs estimate', 'Value checked', 'What I paid', 'Where I got it', 'Who from', 'Memories', 'Notes', 'Added'];
+    const rows = S.records.map(r => { const v = valueInfo(r), m = market(r); return [r.artist, r.title, r.year, r.label, r.catno, r.barcode, r.country, r.format, r.pressing,
+      r.list === 'wish' ? 'Wish list' : 'My collection', condLabel(r.condition), r.haveCover === true ? 'Yes' : r.haveCover === false ? 'No' : '',
+      r.sleeveCondition ? condLabel(r.sleeveCondition) : '', v ? v.amount : '', v ? (v.source === 'mine' ? 'My value' : 'Discogs') : 'Not yet valued', parseMoney(r.myValue) || '', m ? m.amount : '',
+      r.prices && r.prices.checkedAt ? dateText(r.prices.checkedAt) : '', r.paid, r.memWhere, r.memWho, r.memories, r.notes, dateText(r.addedAt)]; });
+    return [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
+  }
+
+  // ================= Import Records (CSV) =================
   const csvPick = document.createElement('input');
   csvPick.type = 'file'; csvPick.accept = '.csv,.tsv,.txt,text/csv'; csvPick.hidden = true;
   document.body.appendChild(csvPick);
   csvPick.addEventListener('change', () => { const f = csvPick.files && csvPick.files[0]; if (f) loadCsvFile(f); });
-
   async function loadCsvFile(file) {
-    if (!/\.(csv|tsv|txt)$/i.test(file.name) && !/csv|text/.test(file.type)) {
-      toast('Please choose a CSV file. In Excel use File › Save As › CSV.', true); return;
-    }
+    if (!/\.(csv|tsv|txt)$/i.test(file.name) && !/csv|text/.test(file.type)) { fail('Please choose a CSV file. In Excel use File › Save As › CSV.'); return; }
     try {
       const rows = CI.parseCSV(CI.decode(await file.arrayBuffer()));
-      if (!rows.length) { toast('That file looks empty.', true); return; }
+      if (!rows.length) { fail('That file looks empty.'); return; }
       const d = CI.detectColumns(rows);
       Object.assign(S.imp, { stage: 'map', fileName: file.name, rows, hasHeader: d.hasHeader, map: d.map, values: !!S.settings.hasDiscogs });
       go('import');
-    } catch (e) { toast('That file could not be read: ' + e.message, true); }
+    } catch (e) { fail('That file could not be read: ' + e.message); }
   }
-
   const impRows = () => (S.imp.hasHeader ? S.imp.rows.slice(1) : S.imp.rows);
   const impRecords = () => impRows().map(r => CI.rowToRecord(r, S.imp.map, { list: S.imp.list })).filter(r => r.title || r.artist);
   const pendingIds = () => S.records.filter(r => r.importStatus === 'pending').map(r => r.id);
-  const minutes = n => n < 1.5 ? 'about a minute' : 'about ' + Math.round(n) + ' minutes';
-
+  const minutes = n => n < 1.5 ? 'about a minute' : n < 90 ? 'about ' + Math.round(n) + ' minutes' : 'about ' + Math.round(n / 60) + ' hours';
   function renderImport() {
     const I = S.imp;
-    const head = '<div class="page-head"><div><h1>Import a list</h1><div class="sub">Already have your records in a spreadsheet? Bring them all in at once and we’ll look up each one: songs, sleeve pictures and value.</div></div></div>';
-    if (I.stage === 'map') { main.innerHTML = head + importMapHtml(); return; }
-    if (I.stage === 'run' || I.stage === 'done' || I.stage === 'stopped') { main.innerHTML = head + '<section class="panel imp-run" id="imp-run" aria-live="polite"></section>'; updateRun(); return; }
+    const head = '<div class="page-head"><div><h1>Import Records</h1><p class="sub">Already have your records in a spreadsheet? Bring them all in at once, and each one is looked up for its songs, sleeve pictures and value.</p></div></div>';
+    if (I.stage === 'map') { view.innerHTML = head + importMapHtml(); return; }
+    if (I.stage === 'run' || I.stage === 'done' || I.stage === 'stopped') { view.innerHTML = head + '<section class="panel wide-panel" id="imp-run" aria-live="polite"></section>'; updateRun(); return; }
     const pending = pendingIds().length;
-    main.innerHTML = head +
-      (pending ? '<section class="panel"><h2>' + pending + ' imported records still need looking up</h2><p>Pick up where you left off.</p><div class="row"><button class="btn yellow tall" data-action="imp-continue">' + icon.refresh + 'Continue looking them up</button></div></section>' : '') +
-      '<div class="add-wrap"><section class="add-left"><div class="step"><div class="step-num">1</div><h2>Choose the file</h2></div>' +
+    view.innerHTML = head +
+      (pending ? '<section class="panel"><h2>' + plural(pending, 'imported record') + ' still need looking up</h2><p>Pick up where you left off.</p><div class="row">' + btn({ action: 'imp-continue', label: 'Continue looking them up', icon: 'refresh', cls: 'gold tall' }) + '</div></section>' : '') +
+      '<div class="add-wrap"><section class="add-left"><div class="step"><div class="step-num" aria-hidden="true">1</div><h2>Choose the file</h2></div>' +
       '<div class="drop" data-drop="csv"><div class="sheet-art bob" aria-hidden="true"></div><div class="drop-title">Drag the list file here</div><div class="muted">or</div>' +
-      '<button class="btn primary tall" data-action="imp-choose">' + icon.folder + 'Choose the file on my computer</button></div></section>' +
+      btn({ action: 'imp-choose', label: 'Choose the file on my computer', icon: 'folder', cls: 'primary tall' }) + '</div></section>' +
       '<section class="add-right"><h2>How to make the file</h2>' +
       '<ol class="steps-list"><li>Open the list in Excel or Google Sheets.</li><li>Put one record on each row.</li><li>In Excel: <strong>File › Save As</strong> and choose <strong>CSV</strong>. In Google Sheets: <strong>File › Download › CSV</strong>.</li></ol>' +
-      '<p>Helpful columns (any you have; names don’t need to match exactly):</p>' +
-      '<div style="overflow-x:auto"><table class="report-table small-table"><thead><tr><th>Artist</th><th>Album</th><th>Year</th><th>Label</th><th>Catalog #</th><th>Condition</th><th>Picture sleeve</th></tr></thead>' +
-      '<tbody><tr><td>Elvis Presley</td><td>Elvis</td><td>1956</td><td>RCA Victor</td><td>LPM-1382</td><td>Very good</td><td>Yes</td></tr>' +
-      '<tr><td>Foo Fighters</td><td>Foo Fighters</td><td>1995</td><td>Roswell</td><td></td><td>Like new</td><td>No</td></tr></tbody></table></div>' +
+      '<p>Helpful columns (any you have; the names don’t need to match exactly): artist, title, year, label, catalog number, condition, picture sleeve, value.</p>' +
       '<p class="muted">A collection exported from Discogs works too. Barcodes and catalog numbers give the best matches.</p></section></div>';
   }
-
   function importMapHtml() {
     const I = S.imp, rows = I.rows, recs = impRecords();
-    const headRow = rows[0] || [];
-    const sample = I.hasHeader ? rows[1] || [] : rows[0] || [];
+    const headRow = rows[0] || [], sample = I.hasHeader ? rows[1] || [] : rows[0] || [];
     const colName = i => (I.hasHeader && headRow[i] ? '“' + headRow[i] + '”' : 'Column ' + (i + 1)) + (sample[i] ? ' (e.g. ' + String(sample[i]).slice(0, 24) + ')' : '');
     const ncols = Math.max(...rows.slice(0, 20).map(r => r.length));
     const selects = CI.FIELDS.map(f => '<div class="field"><label for="map-' + f.key + '">' + esc(f.label) + '</label><select id="map-' + f.key + '" class="input" data-map="' + f.key + '">' +
-      '<option value="-1">— Not in my file —</option>' +
-      Array.from({ length: ncols }, (_, i) => '<option value="' + i + '"' + (I.map[f.key] === i ? ' selected' : '') + '>' + esc(colName(i)) + '</option>').join('') + '</select></div>').join('');
-    const prev = recs.slice(0, 6);
-    const sleeveTxt = v => v === true ? 'Have it' : v === false ? 'Need one' : '—';
+      '<option value="-1">Not in my file</option>' + Array.from({ length: ncols }, (_, i) => '<option value="' + i + '"' + (I.map[f.key] === i ? ' selected' : '') + '>' + esc(colName(i)) + '</option>').join('') + '</select></div>').join('');
+    const sleeveTxt = v => v === true ? 'Have it' : v === false ? 'Need one' : 'Not marked';
     const perRec = I.values && S.settings.hasDiscogs ? 9 : 4;
-    return '<section class="panel wide-panel"><h2>We found ' + recs.length + (recs.length === 1 ? ' record' : ' records') + ' in “' + esc(I.fileName) + '”</h2>' +
-      (recs.length ? '' : '<p class="check-note">No records yet: tell us which column has the album name or artist below.</p>') +
+    return '<section class="panel wide-panel"><h2>We found ' + plural(recs.length, 'record') + ' in “' + esc(I.fileName) + '”</h2>' +
+      (recs.length ? '' : '<p class="check-note">No records yet: tell us which column has the title or the artist below.</p>') +
       '<label class="check"><input type="checkbox" id="imp-header"' + (I.hasHeader ? ' checked' : '') + '> The first row has the column names</label>' +
-      '<h2 style="margin-top:.4rem">Check which column is which</h2><p class="muted">We guessed from the column names. Change any that are wrong.</p>' +
-      '<div class="map-grid">' + selects + '</div></section>' +
-      '<section class="panel wide-panel"><h2>Here are the first few, as they will come in</h2><div style="overflow-x:auto" id="imp-preview"><table class="report-table"><thead><tr><th>Artist</th><th>Album</th><th>Year</th><th>Label</th><th>Catalog #</th><th>Shape</th><th>Picture sleeve</th></tr></thead><tbody>' +
-      prev.map(r => '<tr><td>' + esc(r.artist) + '</td><td>' + esc(r.title) + '</td><td>' + esc(r.year) + '</td><td>' + esc(r.label) + '</td><td>' + esc(r.catno) + '</td><td>' + esc(condLabel(r.condition)) + '</td><td>' + sleeveTxt(r.haveCover) + '</td></tr>').join('') +
-      '</tbody></table></div></section>' +
-      '<section class="panel wide-panel"><h2>Before we start</h2>' +
-      '<div class="label">Put them in</div>' + '<div class="choice-grid" style="max-width:28rem">' +
-      [['collection', 'My records'], ['wish', 'My wish list']].map(([v, l]) => '<button class="choice" data-action="imp-list" data-v="' + v + '" aria-pressed="' + (I.list === v) + '">' + l + '</button>').join('') + '</div>' +
-      '<label class="check"><input type="checkbox" id="imp-values"' + (I.values && S.settings.hasDiscogs ? ' checked' : '') + (S.settings.hasDiscogs ? '' : ' disabled') + '> Look up the value of each record too' +
-      (S.settings.hasDiscogs ? '' : ' <span class="muted">(add your Discogs key in Settings first)</span>') + '</label>' +
+      '<h3>Check which column is which</h3><p class="muted">We guessed from the column names. Change any that are wrong.</p><div class="map-grid">' + selects + '</div></section>' +
+      '<section class="panel wide-panel"><h2>The first few, as they will come in</h2><table class="report-table stack"><thead><tr><th>Artist</th><th>Title</th><th>Year</th><th>Label</th><th>Catalog #</th><th>Condition</th><th>Picture sleeve</th></tr></thead><tbody>' +
+      recs.slice(0, 6).map(r => '<tr><td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + esc(r.label) + '</td><td data-l="Catalog #">' + esc(r.catno) + '</td><td data-l="Condition">' + esc(condLabel(r.condition)) + '</td><td data-l="Picture sleeve">' + sleeveTxt(r.haveCover) + '</td></tr>').join('') +
+      '</tbody></table></section>' +
+      '<section class="panel wide-panel"><h2>Before we start</h2><div class="label">Put them in</div>' +
+      choices({ label: 'Put them in', action: 'imp-list', value: I.list, cols: 2, options: [{ v: 'collection', label: 'My collection' }, { v: 'wish', label: 'My wish list' }] }) +
+      '<label class="check"><input type="checkbox" id="imp-values"' + (I.values && S.settings.hasDiscogs ? ' checked' : '') + (S.settings.hasDiscogs ? '' : ' disabled') + '> Look up the value of each record too' + (S.settings.hasDiscogs ? '' : ' <span class="muted">(add your Discogs key in Settings first)</span>') + '</label>' +
       '<label class="check"><input type="checkbox" id="imp-dupes"' + (I.skipDupes ? ' checked' : '') + '> Skip records that are already on the shelf</label>' +
       '<label class="check"><input type="checkbox" id="imp-now"' + (I.lookupNow ? ' checked' : '') + '> Start looking them up online straight away (songs and sleeve pictures)</label>' +
-      '<p class="muted">' + (I.lookupNow ? 'Looking up ' + recs.length.toLocaleString() + ' records takes ' + minutes(recs.length * perRec / 60) + '. You can keep using the app, or press Stop and carry on another day.'
-        : 'They will all be on the shelf at once. Press “Continue looking up” on My Records whenever you like, and it carries on from where it stopped.') + ' Every record is saved straight away.</p>' +
-      '<div class="row"><button class="btn yellow tall" data-action="imp-start"' + (recs.length ? '' : ' disabled') + '>' + icon.check + 'Import ' + recs.length.toLocaleString() + ' records' + (I.lookupNow ? ' and look them up' : '') + '</button>' +
-      '<button class="btn tall" data-action="imp-reset">Choose a different file</button></div></section>';
+      '<p class="muted">' + (I.lookupNow ? 'Looking up ' + plural(recs.length, 'record') + ' takes ' + minutes(recs.length * perRec / 60) + '. You can keep using the app, or press Stop and carry on another day.'
+        : 'They will all be on the shelf at once. Press “Continue looking up” whenever you like, and it carries on from where it stopped.') + ' Every record is saved straight away.</p>' +
+      '<div class="row">' + btn({ action: 'imp-start', label: 'Import ' + plural(recs.length, 'record') + (I.lookupNow ? ' and look them up' : ''), icon: 'check', cls: 'gold tall', disabled: !recs.length }) +
+      btn({ action: 'imp-reset', label: 'Choose a different file', cls: 'tall' }) + '</div></section>';
   }
-
   function updateRun() {
-    const box = document.getElementById('imp-run');
-    const R = S.imp.run;
+    const box = document.getElementById('imp-run'), R = S.imp.run;
     if (!box || !R) return;
     const done = R.i, total = R.ids.length, pct = total ? Math.round(done / total * 100) : 100;
     const per = done ? (Date.now() - R.started) / done / 60000 : 0;
-    const left = per ? minutes(per * (total - done)) + ' left' : '';
     const finished = S.imp.stage !== 'run';
-    box.innerHTML =
-      '<h2>' + (finished ? (S.imp.stage === 'done' ? 'All done!' : 'Stopped') : 'Looking up your records…') + '</h2>' +
-      '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><div style="width:' + pct + '%"></div></div>' +
-      '<div class="run-line"><strong>' + done + ' of ' + total + '</strong>' + (!finished && left ? ' · ' + esc(left) : '') + '</div>' +
+    box.innerHTML = '<h2>' + (finished ? (S.imp.stage === 'done' ? 'All done!' : 'Stopped') : 'Looking up your records…') + '</h2>' +
+      '<div class="bar" role="progressbar" aria-label="Records looked up" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><div style="width:' + pct + '%"></div></div>' +
+      '<div class="run-line"><strong>' + done.toLocaleString() + ' of ' + total.toLocaleString() + '</strong>' + (!finished && per ? ' · ' + esc(minutes(per * (total - done))) + ' left' : '') + '</div>' +
       (!finished && R.current ? '<div class="run-now"><span class="disc mini" aria-hidden="true"></span>Now: ' + esc(R.current) + '</div>' : '') +
-      '<div class="stats"><div class="stat"><div class="n">' + R.found + '</div><div class="l">found online</div></div>' +
-      '<div class="stat"><div class="n">' + R.notFound + '</div><div class="l">to check yourself</div></div>' +
-      (R.skipped ? '<div class="stat"><div class="n">' + R.skipped + '</div><div class="l">already on the shelf (skipped)</div></div>' : '') + '</div>' +
+      '<div class="stats"><div class="stat"><div class="n">' + R.found.toLocaleString() + '</div><div class="l">found online</div></div><div class="stat"><div class="n">' + R.notFound.toLocaleString() + '</div><div class="l">to check yourself</div></div>' +
+      (R.skipped ? '<div class="stat"><div class="n">' + R.skipped.toLocaleString() + '</div><div class="l">already on the shelf (skipped)</div></div>' : '') + '</div>' +
       (R.error ? '<p class="check-note">' + esc(R.error) + '</p>' : '') +
-      (R.recent.length ? '<ul class="recent">' + R.recent.map(x => '<li><span class="badge ' + (x.ok ? 'have' : 'need') + '">' + (x.ok ? icon.check + 'Found' : icon.box + 'Check') + '</span> ' + esc(x.label) + '</li>').join('') + '</ul>' : '') +
-      '<div class="row">' + (finished
-        ? '<button class="btn yellow tall" data-action="imp-see">See my records</button>' +
-          (R.notFound ? '<button class="btn tall" data-action="imp-see-check">Show the ' + R.notFound + ' to check</button>' : '') +
-          (pendingIds().length ? '<button class="btn tall" data-action="imp-continue">' + icon.refresh + 'Continue looking up</button>' : '')
-        : '<button class="btn tall" data-action="imp-stop">Stop for now</button>') + '</div>' +
+      (R.recent.length ? '<ul class="recent">' + R.recent.map(x => '<li>' + (x.ok ? badge('have', 'Found') : badge('need', 'Check')) + ' ' + esc(x.label) + '</li>').join('') + '</ul>' : '') +
+      '<div class="row">' + (finished ? btn({ action: 'imp-see', label: 'See my records', cls: 'gold tall' }) + (R.notFound ? btn({ action: 'imp-see-check', label: 'Show the ' + R.notFound + ' to check', cls: 'tall' }) : '') +
+        (pendingIds().length ? btn({ action: 'imp-continue', label: 'Continue looking up', icon: 'refresh', cls: 'tall' }) : '') : btn({ action: 'imp-stop', label: 'Stop for now', cls: 'tall' })) + '</div>' +
       (!finished ? '<p class="muted">Records that can’t be matched for sure are saved with what was in your list and marked “Check this one”, so nothing is lost.</p>' : '');
   }
-
   async function startImport() {
     const I = S.imp;
-    let recs = impRecords();
-    let skipped = 0;
+    let recs = impRecords(), skipped = 0;
     if (I.skipDupes) {
-      // Only records already on the shelf are skipped: two rows alike in the list may be two copies.
       const onShelf = new Set(S.records.map(CI.dupKey));
       recs = recs.filter(r => { if (onShelf.has(CI.dupKey(r))) { skipped++; return false; } return true; });
     }
-    if (!recs.length) { toast(skipped ? 'All of those are already on the shelf.' : 'There are no records to import.', true); return; }
+    if (!recs.length) { fail(skipped ? 'All of those are already on the shelf.' : 'There are no records to import.'); return; }
     try {
       const saved = await api.addMany(recs);
       const d = await api.load(); S.records = d.records || S.records;
       if (!I.lookupNow) {
-        toast('Imported ' + saved.length.toLocaleString() + ' records' + (skipped ? ' (' + skipped + ' already on the shelf)' : ''));
-        S.imp = freshImp(); S.filter = 'all';
-        go(I.list === 'wish' ? 'wish' : 'records');
-        return;
+        notify('Imported ' + plural(saved.length, 'record') + (skipped ? ' (' + skipped + ' were already on the shelf)' : '') + '.', { key: 'imp', sticky: true });
+        S.imp = freshImp(); go(I.list === 'wish' ? 'wish' : 'collection'); return;
       }
-      toast('Imported ' + saved.length.toLocaleString() + ' records. Now looking them up…');
+      toast('Imported ' + plural(saved.length, 'record') + '. Now looking them up…');
       runLookups(saved.map(r => r.id), skipped);
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { fail('The import didn’t work: ' + e.message); }
   }
-
   async function runLookups(ids, skipped) {
-    if (S.imp.run && S.imp.stage === 'run') return; // already running
+    if (S.imp.run && S.imp.stage === 'run') return;
     const R = S.imp.run = { ids, i: 0, found: 0, notFound: 0, skipped: skipped || 0, stop: false, started: Date.now(), recent: [], current: '', error: '' };
     S.imp.stage = 'run';
     if (S.view === 'import') renderImport(); else go('import');
@@ -963,36 +1146,25 @@
       try {
         const ok = await lookupImported(rec, S.imp.values && S.settings.hasDiscogs);
         ok ? R.found++ : R.notFound++;
-        R.recent.unshift({ label: R.current, ok });
-        R.recent.length = Math.min(R.recent.length, 8);
-      } catch (e) {
-        R.error = e.message + ' The rest are saved and can be looked up later.';
-        break;
-      }
+        R.recent.unshift({ label: R.current, ok }); R.recent.length = Math.min(R.recent.length, 8);
+      } catch (e) { R.error = e.message + ' The rest are saved and can be looked up later.'; break; }
       updateRun();
     }
     S.imp.stage = R.i >= R.ids.length ? 'done' : 'stopped';
     R.current = '';
     updateRun();
-    toast(S.imp.stage === 'done' ? 'Finished looking up your list' : 'Stopped. You can continue any time.');
-    if (S.view === 'records') renderShelf();
+    notify(S.imp.stage === 'done' ? 'Finished looking up your imported records.' : 'Stopped looking up. You can continue any time.', { key: 'imp', sticky: true });
+    if (['collection', 'wish', 'missing'].includes(S.view)) renderBrowse();
+    updateNav();
   }
-
-  // One imported record: find it online, then fill in songs, details, sleeve pictures and value.
-  // What was in the list (shape, picture sleeve, notes, what was paid) is always kept.
   async function lookupImported(rec, withValues) {
-    const r = { ...rec };
-    const tries = [];
+    const r = { ...rec }, tries = [];
     if (r.barcode && r.barcode.length >= 8) tries.push({ barcode: r.barcode });
     if (r.catno) tries.push({ catno: r.catno });
     if (r.title && r.artist) tries.push({ artist: r.artist, title: r.title });
     if (r.title) tries.push({ text: [r.artist, r.title].filter(Boolean).join(' ') });
     let best = null;
-    for (const t of tries) {
-      const cands = (await api.search(t)).filter(c => !c.otherType);
-      best = CI.pickBest(r, cands);
-      if (best) break;
-    }
+    for (const t of tries) { const cands = (await api.search(t)).filter(c => !c.otherType); best = CI.pickBest(r, cands); if (best) break; }
     if (best) {
       const d = await api.details(best.match.mbid);
       for (const k of ['year', 'label', 'catno', 'barcode', 'country', 'format']) if (!r[k] && d[k]) r[k] = d[k];
@@ -1003,356 +1175,389 @@
       if (d.credits && d.credits.length) r.credits = d.credits;
       r.discogsId = r.discogsId || d.discogsId || '';
     }
-    // Not matched by name? Only trust Discogs if the list gave something exact to go on,
-    // so a record never gets someone else's picture or price.
+    // Not matched by name? Only trust Discogs if the list gave something exact, so a record never gets someone else's picture or price.
     const exact = !!(best || r.discogsId || r.catno || r.barcode);
     if (best || (exact && S.settings.hasDiscogs)) {
       const c = await api.fetchCover(r).catch(() => null);
       if (c && c.coverFront) { r.coverFront = c.coverFront; r.coverSource = 'auto'; }
-      if (c && c.coverBack) r.coverBack = c.coverBack;
+      if (c && c.coverBack) { r.coverBack = c.coverBack; r.backSource = 'auto'; }
       if (c && c.discogsId && !r.discogsId) r.discogsId = c.discogsId;
     }
     if (withValues && exact) {
-      try { const p = await api.prices(r); r.prices = p.prices; r.discogsId = p.discogsId || r.discogsId; }
-      catch (e) { if (/key|internet/i.test(e.message)) throw e; }
+      try { Object.assign(r, mergePrices(r, await api.prices(r))); } catch (e) { if (/key|internet/i.test(e.message)) throw e; }
     }
     r.importStatus = best ? '' : 'notFound';
     await saveRec(r);
     return !!best;
   }
 
-  // ---------------- Value report ----------------
-  function renderReport() {
-    const rs = S.records.filter(r => r.list !== 'wish').sort((a, b) => sortName(a.artist).localeCompare(sortName(b.artist)) || sortName(a.title).localeCompare(sortName(b.title)));
-    const total = rs.reduce((t, r) => t + (amountFor(r) || 0), 0);
-    const priced = rs.filter(r => amountFor(r) != null).length;
-    const need = rs.filter(r => r.haveCover === false).length;
-    const wish = S.records.filter(r => r.list === 'wish').length;
-    main.innerHTML =
-      '<div class="page-head"><div><h1>Value report</h1><div class="sub">Prepared ' + esc(dateText(new Date().toISOString())) + '</div></div>' +
-      '<div class="row no-print">' + (S.settings.hasDiscogs ? '<button class="btn green-line" data-action="update-all" id="update-all">' + icon.refresh + (S.updating ? 'Stop checking' : 'Update all values') + '</button>' : '') +
-      '<button class="btn primary" data-action="print">Print</button><button class="btn" data-action="pdf">Save as PDF</button>' +
-      '<button class="btn" data-action="csv">Save as a spreadsheet</button></div></div>' +
-      '<div class="stats"><div class="stat"><div class="n">' + rs.length + '</div><div class="l">records</div></div>' +
-      '<div class="stat"><div class="n">' + esc(money(total) || '$0') + '</div><div class="l">total value (' + priced + ' with a value)</div></div>' +
-      '<div class="stat"><div class="n">' + need + '</div><div class="l">still need a picture sleeve</div></div>' +
-      '<div class="stat"><div class="n">' + wish + '</div><div class="l">on the wish list</div></div></div>' +
-      (rs.length ? '<div style="overflow-x:auto"><table class="report-table"><thead><tr><th>Artist</th><th>Album</th><th>Year</th><th>Label and number</th><th>Shape</th><th>Picture sleeve</th><th class="num">Value</th></tr></thead><tbody>' +
-        rs.map(r => '<tr><td>' + esc(r.artist) + '</td><td>' + esc(r.title) + '</td><td>' + esc(r.year) + '</td><td>' + esc([r.label, r.catno].filter(Boolean).join(' ')) +
-          '</td><td>' + esc(condLabel(r.condition)) + '</td><td>' + (r.haveCover === true ? 'Have it' : r.haveCover === false ? 'Need one' : '—') +
-          '</td><td class="num">' + esc(amountFor(r) != null ? money(amountFor(r)) : '—') + '</td></tr>').join('') +
-        '</tbody><tfoot><tr><td colspan="6">Total</td><td class="num">' + esc(money(total) || '$0') + '</td></tr></tfoot></table></div>' +
-        '<p class="muted small">Values are estimates from Discogs sales, checked on the dates shown in each record. They are a guide, not an appraisal.</p>'
-        : '<p class="muted">No records yet.</p>');
-  }
-  function csv() {
-    const cell = v => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const head = ['Artist', 'Album', 'Year', 'Label', 'Catalog number', 'Barcode', 'Country', 'List', 'Shape', 'Have picture sleeve', 'Value (USD)', 'Value checked', 'What I paid', 'Notes', 'Added'];
-    const rows = S.records.map(r => [r.artist, r.title, r.year, r.label, r.catno, r.barcode, r.country, r.list === 'wish' ? 'Wish list' : 'My records',
-      condLabel(r.condition), r.haveCover === true ? 'Yes' : r.haveCover === false ? 'No' : '', amountFor(r) != null ? amountFor(r) : '',
-      r.prices && r.prices.checkedAt ? dateText(r.prices.checkedAt) : '', r.paid, r.notes, dateText(r.addedAt)]);
-    return [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
-  }
-
-  // ---------------- Settings ----------------
+  // ================= Settings =================
   function renderSettings() {
-    const s = S.settings;
-    const status = on => '<span class="key-status ' + (on ? 'on' : 'off') + '">' + (on ? 'Turned on' : 'Not set up yet') + '</span>';
-    main.innerHTML = '<div class="page-head"><h1>Settings</h1></div>' +
-      '<section class="panel"><h2>What kind of records does he collect?</h2>' +
-      '<p>Searches only show this kind, and values are looked up for this kind. It makes finding the right record much quicker.</p>' +
-      '<div class="choice-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">' +
-      RECORD_TYPES.map(([id, label]) => '<button class="choice" data-action="record-type" data-v="' + id + '" aria-pressed="' + ((s.recordType || 'vinyl') === id) + '">' + esc(label) + '</button>').join('') +
-      '</div></section>' +
-      '<section class="panel"><h2>Text size</h2><div class="choice-grid" style="grid-template-columns:repeat(3,1fr)">' +
-      [[1, 'Normal'], [2, 'Large'], [3, 'Extra large']].map(([n, l]) => '<button class="choice" data-action="text-size" data-v="' + n + '" aria-pressed="' + ((s.textSize || 2) === n) + '">' + l + '</button>').join('') +
-      '</div><p class="muted">You can also hold Ctrl and press + or − to zoom.</p></section>' +
+    const s = S.settings, bs = s.backupStatus || {};
+    const status = (on, yes, no) => '<span class="key-status ' + (on ? 'on' : 'off') + '">' + (on ? icon.check : '!') + ' ' + esc(on ? yes : no) + '</span>';
+    view.innerHTML = '<div class="page-head"><div><h1>Settings</h1><p class="sub">Changes here are saved straight away.</p></div></div>' +
+      '<section class="panel"><h2>Text size</h2><p>Bigger text makes everything larger, including buttons. The size is remembered.</p>' +
+      choices({ label: 'Text size', action: 'text-size', value: s.textSize || 1, cols: 3, options: [{ v: 1, label: 'Standard' }, { v: 2, label: 'Large' }, { v: 3, label: 'Extra large' }] }) +
+      '<p class="muted small">You can also hold Ctrl and press + or − to zoom the whole window.</p></section>' +
 
-      '<section class="panel"><h2>Record values (Discogs)</h2><div>' + status(s.hasDiscogs) + '</div>' +
-      '<p>Values come from real sales on Discogs, the biggest record marketplace. It needs a free personal key:</p>' +
-      '<ol style="margin:0;padding-left:1.4rem;font-size:1.05rem"><li>Make a free account at Discogs.</li><li>Open <a class="link" href="#" data-action="open" data-url="https://www.discogs.com/settings/developers">Discogs › Settings › Developers</a> and press <strong>Generate new token</strong>.</li><li>Copy the token and paste it below.</li></ol>' +
-      '<form data-form="discogs" class="row"><label for="dkey" hidden>Discogs token</label><input id="dkey" type="password" class="input" style="flex:1 1 18rem" placeholder="' + (s.hasDiscogs ? 'Saved. Paste a new one to replace it.' : 'Paste your Discogs token here') + '" autocomplete="off">' +
-      '<button class="btn primary" type="submit">Save</button>' + (s.hasDiscogs ? '<button class="btn" type="button" data-action="clear-key" data-id="discogsToken">Remove</button>' : '') + '</form>' +
-      (s.hasDiscogs ? '<div class="row"><button class="btn green-line" data-action="test-discogs">' + icon.check + 'Test my Discogs key</button></div><div id="dtest" aria-live="polite"></div>' : '') +
-      '<p class="muted">For a value that matches each record’s condition, Discogs also asks you to fill in <a class="link" href="#" data-action="open" data-url="https://www.discogs.com/settings/seller">Seller Settings</a> once (you never have to sell anything). Until then, the app shows the cheapest copy for sale.</p></section>' +
+      '<section class="panel"><h2>What kind of records does he collect?</h2><p>Searches show this kind first, and values are looked up for this kind.</p>' +
+      choices({ label: 'Kind of record', action: 'record-type', value: s.recordType || 'vinyl', cols: 2, options: RECORD_TYPES.map(([v, label]) => ({ v, label })) }) + '</section>' +
 
-      '<p class="small muted">' + (s.portable ? 'In the portable version the key is kept in the program’s own folder, so it moves with it to another computer. It is never put in backups.'
-        : 'The key is kept on this computer only, locked with Windows’ own protection, and is never put in backups.') + '</p>' +
-      '<section class="panel"><h2>Keep my collection safe</h2><p>Make a backup now and then, for example onto a USB stick.</p>' +
-      '<div class="row"><button class="btn primary" data-action="backup">Back up my collection</button><button class="btn" data-action="restore">Restore from a backup</button>' +
-      '<button class="btn" data-action="data-folder">Show where it is saved</button><button class="btn" data-action="open-log">Open the look-up log</button></div>' +
-      '<p class="small muted">' + (s.portable ? '<strong>Portable version:</strong> records, pictures and settings are kept in this folder next to the program, so you can copy the whole folder to another computer. ' : '') + 'Saved in: ' + esc(s.dataDir || '') + '</p></section>' +
-      '<p class="small muted">Killion\'s Record Shelf ' + esc(S.version) + '. Record details from MusicBrainz and the Cover Art Archive; values from Discogs.</p>';
+      '<section class="panel" id="backup"><h2>Automatic backup</h2>' +
+      '<p>Once a day the whole collection, with its pictures, is saved as a single backup file (a .zip). Choose a folder on <strong>this computer</strong>, so a copy is safe even if the USB stick is lost.</p>' +
+      '<div>' + status(!!s.backupDir, 'Turned on', 'Not set up yet') + '</div>' +
+      (s.backupDir ? '<p><strong>Backup folder:</strong> ' + esc(s.backupDir) + '</p>' : '') +
+      (s.backupDir && s.backupSameDrive ? '<p class="check-note">This folder is on the same drive as the program (the USB stick). Choose a folder on the computer instead, so the backup is safe if the stick is lost.</p>' : '') +
+      (bs.at ? '<p>Last backup: <strong>' + esc(dateText(bs.at)) + '</strong> (' + esc(ago(bs.at)) + '), ' + plural(bs.records || 0, 'record') + '.</p>' : '') +
+      (bs.error ? '<p class="check-note">The last try didn’t work: ' + esc(bs.error) + '</p>' : '') +
+      '<div class="row">' + (s.backupDir ? '' : btn({ action: 'backup-suggest', label: 'Use my Documents folder', icon: 'shield', cls: 'gold tall' })) +
+      btn({ action: 'backup-choose', label: s.backupDir ? 'Choose a different folder' : 'Choose a folder', icon: 'folder', cls: 'tall' }) +
+      (s.backupDir ? btn({ action: 'backup-now', label: 'Back up now', icon: 'shield', cls: 'primary tall', id: 'backup-now' }) : '') + '</div>' +
+      (s.backupDir ? '<div class="field" style="max-width:24rem"><label for="backup-keep">How many backup files to keep</label><select id="backup-keep" class="input">' +
+        [3, 5, 10, 20].map(n => '<option value="' + n + '"' + (Number(s.backupKeep || 5) === n ? ' selected' : '') + '>The newest ' + n + '</option>').join('') + '</select><span class="hint">Older files are deleted, so the folder doesn’t fill up.</span></div>' +
+        btn({ action: 'backup-off', label: 'Turn off the automatic backup', cls: 'small quiet' }) : '') +
+      '<p class="small muted">The Discogs key is never put in a backup file.</p></section>' +
+
+      '<section class="panel"><h2>Restore from a backup</h2><p>Bring back the collection from a backup file, for example after moving to a new computer. The records on this computer are replaced, and a safety copy of them is kept first.</p>' +
+      '<div class="row">' + btn({ action: 'restore-zip', label: 'Restore from a backup file (.zip)', icon: 'undo', cls: 'tall' }) + '</div>' +
+      more('Daily copies kept inside the program', '<div id="auto-list">' + loader('Looking for the daily copies…') + '</div>', { id: 'm-auto' }) +
+      more('Other ways to save a copy', '<div class="row">' + btn({ action: 'backup', label: 'Save a copy in a folder', cls: 'small' }) + btn({ action: 'restore', label: 'Restore a copy from a folder', cls: 'small' }) + btn({ action: 'csv', label: 'Save as a spreadsheet', cls: 'small' }) + '</div>') + '</section>' +
+
+      '<section class="panel"><h2>Record values (Discogs)</h2><div>' + status(s.hasDiscogs, 'Turned on', 'Not set up yet') + '</div>' +
+      '<p>Values come from Discogs, the biggest record marketplace. It needs a free personal key:</p>' +
+      '<ol class="steps-list"><li>Make a free account at Discogs.</li><li>Open <button type="button" class="link-btn" data-action="open" data-url="https://www.discogs.com/settings/developers">Discogs › Settings › Developers</button> and press <strong>Generate new token</strong>.</li><li>Copy the token and paste it below.</li></ol>' +
+      '<form data-form="discogs" class="row"><label for="dkey" class="sr-only">Discogs token</label><input id="dkey" type="password" class="input" style="flex:1 1 18rem" placeholder="' + (s.hasDiscogs ? 'Saved. Paste a new one to replace it.' : 'Paste your Discogs token here') + '" autocomplete="off">' +
+      btn({ type: 'submit', label: 'Save the key', cls: 'primary' }) + (s.hasDiscogs ? btn({ action: 'clear-key', label: 'Remove the key', cls: 'quiet' }) : '') + '</form>' +
+      (s.hasDiscogs ? '<div class="row">' + btn({ action: 'test-discogs', label: 'Test my Discogs key', icon: 'check' }) + '</div><div id="dtest" aria-live="polite"></div>' : '') +
+      '<p class="muted">For a price that matches each record’s condition, Discogs also asks you to fill in <button type="button" class="link-btn" data-action="open" data-url="https://www.discogs.com/settings/seller">Seller Settings</button> once (you never have to sell anything). Until then, the app shows the cheapest copy for sale.</p>' +
+      '<p class="small muted">' + (s.portable ? 'In the portable version the key is kept in the program’s own folder, so it moves with it.' : 'The key is kept on this computer only, locked with Windows’ own protection.') + '</p></section>' +
+
+      '<section class="panel"><h2>Where everything is kept</h2>' + (s.portable ? '<p><strong>Portable version:</strong> the records, pictures and settings are kept in a folder next to the program, so the whole thing can be copied to another computer.</p>' : '') +
+      '<p class="small muted">' + esc(s.dataDir || '') + '</p><div class="row">' + btn({ action: 'data-folder', label: 'Show the folder', icon: 'folder', cls: 'small' }) + btn({ action: 'open-log', label: 'Open the look-up log', cls: 'small' }) + '</div></section>' +
+      '<p class="small muted">Killion’s Record Shelf ' + esc(S.version) + '. Record details from MusicBrainz and the Cover Art Archive; values from Discogs. Text in Atkinson Hyperlegible, made by the Braille Institute for easy reading.</p>';
+    loadAutoList();
+  }
+  async function loadAutoList() {
+    const box = document.getElementById('auto-list');
+    if (!box) return;
+    try {
+      const list = await api.autoBackups();
+      if (!document.getElementById('auto-list')) return;
+      box.innerHTML = list.length ? '<p class="muted">A copy of the record list is also kept inside the program each day you use it (the last two weeks).</p><div class="list">' +
+        list.map(b => '<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:.3rem 0"><span><strong>' + esc(dateText(b.date + 'T12:00:00')) + '</strong>' + (b.count != null ? ' · ' + plural(b.count, 'record') : '') + '</span>' +
+          btn({ action: 'restore-auto', data: { file: b.file, date: b.date }, label: 'Restore this day', cls: 'small' }) + '</div>').join('') + '</div>' : '<p class="muted">No daily copies yet. One is made each day the program is opened.</p>';
+    } catch (e) { box.innerHTML = '<p class="muted">The daily copies could not be listed: ' + esc(e.message) + '</p>'; }
   }
 
-  // ---------------- Help ----------------
+  // ================= Help =================
   function renderHelp() {
     const qa = [
-      ['How do I add a record?', 'Press "Add a record" on the left. In the search box at the top, type the artist and title, or the number printed on the label, and press Find it. Then press "This one" next to your record. If it can\u2019t be found, press "Type it in myself": there you can add your own photo from the computer or the webcam.'],
-      ['Why does it show several versions?', 'Most records were pressed many times, in different years and countries. Pick the one whose label, year and catalog number match yours. The catalog number is usually on the spine and the centre label.'],
-      ['Where do the sleeve pictures come from?', 'They are found automatically in a free online library of record sleeves. If there isn’t one, your own photo is used. You can always press "Use my own photo" to change it.'],
-      ['How do I mark that I have the picture sleeve?', 'Click a record, then press "Yes, I have it" or "No, I need one". Press "Need a picture sleeve" at the top of My Records to see every record that still needs one.'],
-      ['How is the value worked out?', 'From Discogs, the biggest record marketplace. Best is its price for the shape you chose (this needs Seller Settings filled in on the Discogs account). Otherwise it shows the cheapest copy for sale now, or the cheapest copy of any version of that album. You can always type your own value instead. Values are a guide, not an appraisal.'],
-      ['How do I change a record\u2019s details?', 'Click the record, then press "Edit all the details". Change anything you like, then press the yellow Save button at the bottom. Nothing changes until you press Save.'],
-      ['A record has no value. What can I do?', 'Open Settings and press "Test my Discogs key". Then click the record, press "Edit all the details", check the album name and artist, and press "Check the value now". If nobody is selling it, type your own value.'],
-      ['Searches show the wrong kind of record.', 'Go to Settings and choose what kind of records he collects, for example 7-inch singles (45s). Searches then only show that kind. If a record isn\u2019t found, press "Not here? Show every kind of record".'],
-      ['Can I bring in a list I already have?', 'Yes. Save the list from Excel or Google Sheets as a CSV file, then press "Import a list" on the left. Each record is looked up for its songs, sleeve pictures and value. Any that can\u2019t be matched for sure are marked "Check this one".'],
-      ['The words are too small.', 'Press "A +" at the bottom left, or choose Extra large in Settings.'],
-      ['Can it read a record out loud?', 'Yes. Click a record and press "Read it to me".'],
-      ['How do I keep my collection safe?', 'Go to Settings and press "Back up my collection". Put the backup on a USB stick.']
+      ['How do I add a record?', 'Press “Add a Record” at the top left. Choose how to find it (by name, catalog number or barcode), press “Find it”, and choose your record from the list. Check it on the next page and press “Yes, this is my record”. Add what you know, then press “Save this record”.'],
+      ['Can it recognise a record from a photo?', 'No. Photos can’t look a record up by themselves. Choose “Enter it myself”, type the title and artist, and add your photos of the sleeve and label there. You can then press “Find this record online” on the record’s page.'],
+      ['Why does it show several versions?', 'Most records were pressed many times, in different years and countries. Pick the one whose label, year and catalog number match yours. The catalog number is usually on the label and the spine.'],
+      ['How do I change a record?', 'Click it to open its page. Change anything you like, then press “Save changes” at the bottom. Nothing changes until you press Save, and you are warned if you try to leave with changes not saved.'],
+      ['How do I mark that I have the picture sleeve?', 'Open the record and press “Yes, I have it” or “No, I need one” under Picture sleeve, then Save. “Missing Sleeves” on the left lists every record that still needs one, and you can print it to take to a record show.'],
+      ['How is the value worked out?', 'From Discogs, the biggest record marketplace. Best is its suggested price for the condition you chose. Otherwise it shows the cheapest copy for sale now. You can type your own value on any record; your own value is the one counted, and updating never changes it. Values are a guide, not an appraisal.'],
+      ['What does “Not yet valued” mean?', 'No price has been found for that record yet. It isn’t counted in the total, so the real value of the collection is higher. Open “Collection Value” and press “Value the records with no value”, or type your own value on the record.'],
+      ['I removed a record by mistake.', 'Press “Undo” in the message at the top of the screen. Removed records are kept for 30 days.'],
+      ['How do I keep my collection safe?', 'In Settings, turn on the automatic backup and choose a folder on the computer. A backup file is saved once a day. To bring a collection back, press “Restore from a backup file”.'],
+      ['Can I bring in a list I already have?', 'Yes. Save the list from Excel or Google Sheets as a CSV file, then open “Import Records”. Each record is looked up for its songs, sleeve pictures and value. Any that can’t be matched for sure are marked “Check this one”.'],
+      ['The words are too small.', 'Use the Text size buttons at the bottom left: Standard, Large or Extra large. The choice is remembered.'],
+      ['Can it read a record out loud?', 'Yes. Open a record and press “Read it to me”.'],
+      ['Can I use the keyboard?', 'Yes. Press Tab to move between buttons and Enter to press one. Ctrl+F jumps to the search box, Ctrl+S saves the record you are on, and Escape closes a message box.']
     ];
-    main.innerHTML = '<div class="page-head"><h1>Help</h1></div><section class="panel">' +
-      qa.map(([q, a]) => '<div><p class="help-q">' + esc(q) + '</p><p class="help-a">' + esc(a) + '</p></div>').join('') + '</section>';
+    view.innerHTML = '<div class="page-head"><div><h1>Help</h1><p class="sub">Answers to common questions.</p></div></div><section class="panel">' +
+      qa.map(([q, a]) => '<div><h2 class="help-q">' + esc(q) + '</h2><p class="help-a">' + esc(a) + '</p></div>').join('') + '</section>';
   }
 
-  // ---------------- clicks ----------------
+  // ================= clicks =================
+  const draftPick = el => el.dataset.v === 'true' ? true : el.dataset.v === 'false' ? false : el.dataset.v === 'null' ? null : el.dataset.v;
   const actions = {
-    'go-add': el => { S.add = freshAdd(); S.add.forList = el.dataset.list || 'collection'; go('add'); },
-    'filter': el => { S.filter = el.dataset.id; S.limit = 150; renderShelf(); },
-    'show-more': () => { S.limit += 150; const y = main.scrollTop; renderGrid(); main.scrollTop = y; },
-    'select': el => { S.selId = el.dataset.id; S.side = 'front'; stopSpeaking(); document.querySelectorAll('.tile').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.id === S.selId))); renderDetail();
-      const d = document.getElementById('detail'); if (d && d.getBoundingClientRect().top > window.innerHeight * 0.6) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
-    'side': el => { S.side = el.dataset.id; renderDetail(); },
-    'own-photo': el => choosePhoto({ type: 'detail', id: el.dataset.id, side: S.side }),
+    'notice-close': el => { S.notices = S.notices.filter(n => n.id !== Number(el.dataset.id)); renderNotices(); },
+    'notice-act': el => { const n = S.notices.find(x => x.id === Number(el.dataset.id)); S.notices = S.notices.filter(x => x !== n); renderNotices(); if (n && n.act) return n.act(); },
+    'go-view': el => go(el.dataset.v),
+    'go-add': el => go('add', { list: el.dataset.list || 'collection' }),
+    'sum-filter': el => { S.br.collection.filter = el.dataset.v; S.br.collection.limit = PAGE; renderBrowse(); },
+    'show-more': () => { B().limit += PAGE; renderResults(); },
+    'clear-search': () => { const b = B(); b.q = ''; b.filter = 'all'; b.limit = PAGE; renderBrowse(); },
+    'layout': async el => { await saveSetting({ layout: el.dataset.v }); renderBrowse(); },
+    'open-rec': el => {
+      if (previewShown()) {
+        if (B().sel === el.dataset.id) return openRecord(el.dataset.id);
+        B().sel = el.dataset.id;
+        view.querySelectorAll('[data-action="open-rec"]').forEach(x => { if (x.dataset.id === B().sel) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
+        stopSpeaking(); renderPreview(); return;
+      }
+      openRecord(el.dataset.id);
+    },
+    'open-full': el => openRecord(el.dataset.id),
+    'open-rec-from-value': el => openRecord(el.dataset.id, { from: 'value' }),
+    'show-novalue': () => { S.br.collection = { ...freshBr(), filter: 'novalue' }; go('collection'); },
+    'back': () => go(S.from || 'collection', { keepScroll: true }),
+    'enlarge': el => viewer(el.dataset.url, el.dataset.cap),
+    'photo-file': el => choosePhoto(el.dataset.side),
+    'photo-cam': el => webcam(el.dataset.side),
+    'photo-remove': async el => {
+      const E = S.edit; if (!E) return;
+      if (!(await confirmBox('Remove this photo from the record?', 'Yes, remove it', 'No, keep it', { danger: true, safeFirst: true }))) return;
+      E.rec.photos = (E.rec.photos || []).filter(n => n !== el.dataset.name);
+      E.rec.photoUrls = (E.rec.photoUrls || []).filter(p => p.name !== el.dataset.name);
+      markDirty(); refreshPics();
+    },
     'find-cover': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      toast('Looking for the picture…');
+      const E = S.edit; if (!E) return;
+      el.disabled = true; el.querySelector('span').textContent = 'Looking…';
       try {
-        const c = await api.fetchCover(r);
+        const c = await api.fetchCover(E.rec);
+        if (S.edit !== E) return;
         if (c && (c.coverFront || c.coverBack)) {
-          await saveRec({ ...r, coverFront: c.coverFront || r.coverFront, coverBack: c.coverBack || r.coverBack, coverSource: c.coverFront ? 'auto' : r.coverSource });
-          toast('Picture found'); renderGrid();
-        } else toast('No picture could be found. You can use your own photo.', true);
-      } catch (e) { toast(e.message, true); }
+          if (c.coverFront) { E.rec.coverFront = c.coverFront; E.rec.frontUrl = c.frontUrl; E.rec.coverSource = 'auto'; }
+          if (c.coverBack && !E.rec.coverBack) { E.rec.coverBack = c.coverBack; E.rec.backUrl = c.backUrl; E.rec.backSource = 'auto'; }
+          markDirty(); toast('Picture found. Press Save to keep it.');
+        } else notify('No picture could be found online. You can add your own photo.', { key: 'cover' });
+      } catch (e) { fail(e.message); }
+      refreshPics();
     },
-    'have': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      await saveRec({ ...r, haveCover: el.dataset.v === 'yes' });
-      renderShelf();
+    'draft-choice': el => {
+      const E = S.edit; if (!E) return;
+      const k = el.dataset.k, v = draftPick(el);
+      E.rec[k] = k === 'sleeveCondition' && E.rec[k] === v ? '' : v;
+      markDirty();
+      if (k === 'haveCover') { const b = document.getElementById('sleeve-body'); if (b) b.innerHTML = sleeveHtml(E.rec); const f = b && b.querySelector('[aria-pressed="true"]'); if (f) f.focus(); }
+      else el.parentElement.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(b === el && E.rec[k] === v)));
+      if (k === 'condition') { refreshValue(); const c = document.getElementById('c-cond'); if (c) c.querySelector('p.small').innerHTML = 'Standard collector grade: <strong>' + esc(condOf(v).grade) + '</strong>. The condition is used to pick the right price.'; }
     },
-    'condition': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      await saveRec({ ...r, condition: el.dataset.v });
-      renderShelf();
+    'draft-save': () => saveDraft(),
+    'draft-undo': async () => {
+      const E = S.edit; if (!E || !E.dirty) { toast('There are no changes to undo.'); return; }
+      if (!(await confirmBox('Undo the changes you made since the last save?', 'Yes, undo them', 'No, keep them', { safeFirst: true }))) return;
+      openRecord(E.rec.id, { from: S.from });
     },
-    'refresh-value': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      el.disabled = true; el.lastChild.textContent = 'Checking…';
-      try {
-        const p = await api.prices(r);
-        await saveRec({ ...r, prices: p.prices || r.prices, discogsId: p.discogsId || r.discogsId });
-        toast(p.prices ? 'Value updated' : 'No recent sales found');
-      } catch (e) { toast(e.message, true); }
-      renderShelf();
+    'update-value': () => updateOneValue(),
+    'use-market': async () => {
+      const E = S.edit; if (!E) return;
+      if (!(await confirmBox('Clear your own value and count the market estimate instead?', 'Yes, use the estimate', 'No, keep my value', { safeFirst: true }))) return;
+      E.rec.myValue = ''; markDirty(); refreshValue();
     },
+    'find-online': () => findOnline(),
+    'speak': el => { const r = el.dataset.id ? byId(el.dataset.id) : S.edit && S.edit.rec; if (r) speak(r); },
     'open': el => api.openExternal(el.dataset.url),
-    'speak': el => { const r = byId(el.dataset.id); if (r) speak(r); },
-    'got-it': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      await saveRec({ ...r, list: 'collection', addedAt: new Date().toISOString() });
-      S.selId = r.id; toast('Moved to your records'); go('records');
+    'got-it': async () => {
+      const E = S.edit; if (!E) return;
+      E.rec.list = 'collection'; E.rec.addedAt = new Date().toISOString();
+      await saveDraft();
+      if (S.edit && !S.edit.dirty) { S.from = 'collection'; notify('“' + (E.rec.title || 'The record') + '” is now in your collection. Mark the picture sleeve and condition below.', { key: 'gotit' }); render(); }
     },
-    'relookup': async el => {
-      const r = byId(el.dataset.id); if (!r || !r.mbid) return;
-      toast('Looking it up again…');
+    'to-wish': async () => {
+      const E = S.edit; if (!E) return;
+      if (!(await confirmBox('Move this record to your wish list?', 'Yes, move it', 'No', { safeFirst: true }))) return;
+      E.rec.list = 'wish'; await saveDraft(); if (S.edit && !S.edit.dirty) { S.from = 'wish'; render(); }
+    },
+    'delete': async () => {
+      const E = S.edit; if (!E) return;
+      const r = E.rec;
+      if (!(await confirmBox('Remove “' + (r.title || 'this record') + '”? You can bring it back with Undo for 30 days.', 'Yes, remove it', 'No, keep it', { danger: true, safeFirst: true }))) return;
       try {
-        const d = await api.details(r.mbid);
-        const keepOwn = r.coverSource === 'photo';
-        await saveRec({ ...r, title: d.title || r.title, artist: d.artist || r.artist, year: d.year || r.year, label: d.label || r.label, catno: d.catno || r.catno,
-          country: d.country || r.country, format: d.format || r.format, tracks: d.tracks.length ? d.tracks : r.tracks, credits: d.credits.length ? d.credits : r.credits,
-          discogsId: d.discogsId || r.discogsId, prices: d.prices || r.prices,
-          coverFront: keepOwn ? r.coverFront : (d.coverFront || r.coverFront), coverBack: d.coverBack || r.coverBack,
-          coverSource: keepOwn ? 'photo' : (d.coverFront ? 'auto' : r.coverSource) });
-        toast('Updated'); renderShelf();
-      } catch (e) { toast(e.message, true); }
-    },
-    'delete': async el => {
-      const r = byId(el.dataset.id); if (!r) return;
-      if (!(await confirmBox('Remove “' + (r.title || 'this record') + '” from your records? This can’t be undone.', 'Yes, remove it', 'No, keep it'))) return;
-      try { await api.deleteRecord(r.id); S.records = S.records.filter(x => x.id !== r.id); toast('Removed'); renderShelf(); } catch (e) { toast(e.message, true); }
+        await api.deleteRecord(r.id);
+        S.records = S.records.filter(x => x.id !== r.id);
+        S.edit = null;
+        notify('Removed “' + (r.title || 'the record') + '”.', { key: 'undo-' + r.id, actLabel: 'Undo', act: async () => {
+          try { const back = await api.undoDelete(r.id); if (back) { S.records.unshift(back); toast('Brought back'); render(); } } catch (e) { fail('It could not be brought back: ' + e.message); }
+        } });
+        go(S.from === 'record' ? 'collection' : S.from, { force: true, keepScroll: true });
+      } catch (e) { fail('The record could not be removed: ' + e.message); }
     },
     // add a record
-    'for-list': el => { S.add.forList = el.dataset.id; renderAdd(); },
-    'pick-match': el => { document.querySelectorAll('.match').forEach(b => { b.disabled = true; }); return pickMatch(el.dataset.id); },
-    'manual': () => openManual(),
-    'search-all-kinds': () => runSearch(S.add.lastTries || [], S.add.lastMsg, true),
-    'edit': el => { const r = byId(el.dataset.id); if (r) openEditor(r, { isNew: false }); },
-    'edit-choice': el => {
-      const k = el.dataset.k, raw = el.dataset.v;
-      const v = k === 'haveCover' ? (raw === 'true' ? true : raw === 'false' ? false : null) : raw;
-      S.edit.rec[k] = v; markDirty();
-      el.parentElement.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(b === el)));
-      if (k === 'list') { const q = document.getElementById('e-cover-q'); if (q) q.hidden = v === 'wish'; }
-      if (k === 'condition') refreshEditValue();
+    'add-list': el => { S.add.list = el.dataset.v; if (S.edit && S.edit.isNew) S.edit.rec.list = el.dataset.v; const y = window.scrollY; render(); window.scrollTo(0, y); },
+    'add-method': el => { S.add.method = el.dataset.v; S.add.stage = 'start'; S.add.matches = []; ticket++; render(); },
+    'pick-match': el => { view.querySelectorAll('.match').forEach(b => { b.disabled = true; }); return pickMatch(el.dataset.id); },
+    'search-all': () => runSearch(true),
+    'search-again': () => runSearch(S.add.allKinds),
+    'confirm-yes': () => {
+      const d = S.add.pick; if (!d) return;
+      const { thumb, otherType, ...rest } = d;
+      startSave(newRecord({ ...rest, format: d.format || typeInfo(S.settings.recordType || 'vinyl')[2] }), true);
     },
-    'edit-photo': el => choosePhoto({ type: 'edit', side: el.dataset.side }),
-    'edit-webcam': el => webcam({ type: 'edit', side: el.dataset.side }),
-    'edit-find-cover': async () => {
-      const r = readEditForm();
-      toast('Looking for the picture…');
-      try {
-        const c = await api.fetchCover(r);
-        if (c && (c.coverFront || c.coverBack)) {
-          if (c.coverFront) { r.coverFront = c.coverFront; r.frontUrl = c.frontUrl; r.coverSource = 'auto'; }
-          if (c.coverBack && !r.coverBack) { r.coverBack = c.coverBack; r.backUrl = c.backUrl; }
-          markDirty(); document.getElementById('e-covers').innerHTML = editCoversHtml(r); toast('Picture found');
-        } else toast('No picture could be found. You can add your own photo.', true);
-      } catch (e) { toast(e.message, true); }
+    'confirm-no': () => { S.add.step = 1; S.add.stage = 'matches'; render(); const m = document.getElementById('add-results'); if (m) m.scrollIntoView({ block: 'start' }); },
+    'add-manual': () => openManual(),
+    'save-back': async () => {
+      if (S.edit && S.edit.dirty && !(await confirmBox('Go back? The details you typed on this page will be lost.', 'Yes, go back', 'No, stay here', { safeFirst: true }))) return;
+      const fromLookup = S.edit && S.edit.fromLookup;
+      ticket++; S.edit = null;
+      S.add.step = fromLookup ? 2 : 1; render(); window.scrollTo(0, 0);
     },
-    'edit-check-value': async el => {
-      const r = readEditForm();
-      if (!r.title) { toast('Please type the album name first.', true); return; }
-      el.disabled = true; el.lastChild.textContent = 'Checking…';
-      try {
-        const p = await api.prices(r);
-        r.prices = p.prices; r.discogsId = p.discogsId || r.discogsId; markDirty();
-        toast(valueInfo(r) ? 'Value found' : 'No value found');
-      } catch (e) { toast(e.message, true); }
-      el.disabled = false; el.lastChild.textContent = 'Check the value now';
-      refreshEditValue();
+    'add-cancel': async () => {
+      if (S.edit && (S.edit.dirty || S.edit.fromLookup) && !(await confirmBox('Stop adding this record? Nothing will be saved.', 'Yes, stop', 'No, carry on', { safeFirst: true }))) return;
+      ticket++; S.edit = null; S.add = freshAdd(); go('collection', { force: true });
     },
-    'edit-cancel': () => cancelEditor(),
-    'edit-find-online': () => findOnline(),
-    'add-reset': () => { const l = S.add.forList; S.add = freshAdd(); S.add.forList = l; renderAdd(); },
-    // report
-    'update-all': async () => {
-      if (S.updating) { S.updating = false; return; }
-      const list = S.records.filter(r => !parseMoney(r.myValue));
-      if (!list.length) { toast('Nothing to check.'); return; }
-      S.updating = true; renderReport();
-      let found = 0, i = 0;
-      for (const r of list) {
-        if (!S.updating) break;
-        i++;
-        const b = document.getElementById('update-all');
-        if (b) b.lastChild.textContent = 'Stop checking (' + i + ' of ' + list.length + ')';
-        try {
-          const p = await api.prices(r);
-          const cur = byId(r.id) || r;
-          await saveRec({ ...cur, prices: p.prices || cur.prices, discogsId: p.discogsId || cur.discogsId });
-          if (valueInfo(byId(r.id))) found++;
-        } catch (e) { toast(e.message, true); if (/key|internet/i.test(e.message)) break; }
-        await new Promise(res => setTimeout(res, 4000)); // stay well inside Discogs' limit of 60 look-ups a minute
-      }
-      S.updating = false;
-      toast('Checked ' + i + ' records. ' + found + ' have a value.');
-      if (S.view === 'report') renderReport();
+    // value page
+    'val-run': async el => {
+      const col = collection();
+      const ids = el.dataset.v === 'missing' ? col.filter(r => amountFor(r) == null).map(r => r.id)
+        : col.slice().sort((a, b) => String((a.prices && a.prices.checkedAt) || '').localeCompare(String((b.prices && b.prices.checkedAt) || ''))).map(r => r.id);
+      if (!ids.length) { toast('Nothing to update.'); return; }
+      if (ids.length > 200 && !(await confirmBox('This checks ' + plural(ids.length, 'record') + ' on Discogs and takes ' + minutes(ids.length * 4 / 60) + '. You can keep using the app and stop at any time. Start now?', 'Yes, start', 'Not now'))) return;
+      runValueJob(ids);
     },
+    'val-stop': () => { if (S.valJob) S.valJob.stop = true; toast('Stopping after this record…'); },
+    // printing
+    'print-list': el => { S.printKind = el.dataset.v; S.printFrom = S.view; go('print'); },
+    'print-back': () => go(S.printFrom || 'collection'),
+    'print': () => api.reportPrint().catch(e => fail('Printing didn’t work: ' + e.message)),
+    'pdf': async el => { try { const p = await api.reportPdf(el.dataset.name); if (p) notify('Saved the PDF: ' + p, { key: 'pdf' }); } catch (e) { fail('The PDF could not be saved: ' + e.message); } },
+    'csv': async () => { try { const p = await api.exportCsv(csv()); if (p) notify('Saved the spreadsheet: ' + p, { key: 'csv' }); } catch (e) { fail('The spreadsheet could not be saved: ' + e.message); } },
+    // import
     'imp-choose': () => { csvPick.value = ''; csvPick.click(); },
     'imp-reset': () => { S.imp = freshImp(); renderImport(); },
     'imp-list': el => { S.imp.list = el.dataset.v; el.parentElement.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(b === el))); },
     'imp-start': () => startImport(),
     'imp-stop': () => { if (S.imp.run) S.imp.run.stop = true; toast('Stopping after this record…'); },
     'imp-continue': () => { const ids = pendingIds(); if (!ids.length) { toast('Nothing left to look up.'); return; } S.imp.run = null; runLookups(ids, 0); },
-    'imp-see': () => { S.filter = 'all'; go(S.imp.list === 'wish' ? 'wish' : 'records'); },
-    'imp-see-check': () => { S.filter = 'check'; go('records'); },
-    'print': () => api.reportPrint().catch(e => toast(e.message, true)),
-    'pdf': async () => { try { const p = await api.reportPdf(); if (p) toast('Saved the report'); } catch (e) { toast(e.message, true); } },
-    'csv': async () => { try { const p = await api.exportCsv(csv()); if (p) toast('Saved the spreadsheet'); } catch (e) { toast(e.message, true); } },
+    'imp-see': () => go(S.imp.list === 'wish' ? 'wish' : 'collection'),
+    'imp-see-check': () => { S.br.collection = { ...freshBr(), filter: 'check' }; go('collection'); },
     // settings
-    'text-smaller': () => setTextSize((S.settings.textSize || 2) - 1),
-    'text-bigger': () => setTextSize((S.settings.textSize || 2) + 1),
     'text-size': el => setTextSize(Number(el.dataset.v)),
-    'record-type': async el => {
-      try { S.settings = await api.saveSettings({ recordType: el.dataset.v }); toast('Searching for ' + typeInfo(el.dataset.v)[1].toLowerCase()); renderSettings(); }
-      catch (e) { toast(e.message, true); }
+    'record-type': async el => { await saveSetting({ recordType: el.dataset.v }); toast('Searching for ' + typeInfo(el.dataset.v)[1].toLowerCase()); renderSettings(); },
+    'clear-key': async () => {
+      if (!(await confirmBox('Remove the Discogs key? Values already found are kept, but no new ones can be looked up.', 'Yes, remove it', 'No, keep it', { safeFirst: true }))) return;
+      await saveSetting({ discogsToken: '' }); toast('Key removed'); renderSettings();
     },
-    'clear-key': async el => {
-      try { S.settings = await api.saveSettings({ [el.dataset.id]: '' }); toast('Key removed'); renderSettings(); } catch (e) { toast(e.message, true); }
+    'backup-suggest': async () => {
+      try {
+        const s = await api.suggestBackupDir();
+        await saveSetting({ backupDir: s.dir, backupKeep: S.settings.backupKeep || 5 });
+        S.settings.backupSameDrive = s.sameDrive;
+        renderSettings(); await actions['backup-now']();
+      } catch (e) { fail('That folder could not be used: ' + e.message); }
     },
-    'backup': async () => { try { const p = await api.backup(); if (p) toast('Backup saved'); } catch (e) { toast(e.message, true); } },
+    'backup-choose': async () => {
+      try {
+        const s = await api.chooseBackupDir();
+        if (!s) return;
+        if (s.sameDrive && !(await confirmBox('That folder is on the same drive as the program (the USB stick). If the stick is lost, the backup is lost too. Use it anyway?', 'Use it anyway', 'Choose another folder', { safeFirst: true }))) return;
+        await saveSetting({ backupDir: s.dir, backupKeep: S.settings.backupKeep || 5 });
+        S.settings.backupSameDrive = s.sameDrive;
+        renderSettings(); await actions['backup-now']();
+      } catch (e) { fail('That folder could not be used: ' + e.message); }
+    },
+    'backup-now': async () => {
+      const b = document.getElementById('backup-now'); if (b) { b.disabled = true; b.querySelector('span').textContent = 'Backing up…'; }
+      try {
+        const st = await api.zipBackupNow();
+        S.settings.backupStatus = st;
+        S.notices = S.notices.filter(n => n.key !== 'backup'); renderNotices();
+        notify('Backup saved: ' + st.file, { key: 'bk' });
+      } catch (e) {
+        S.settings.backupStatus = { ...(S.settings.backupStatus || {}), error: e.message };
+        fail('The backup could not be saved: ' + e.message, { key: 'backup' });
+      }
+      if (S.view === 'settings') { const y = window.scrollY; renderSettings(); window.scrollTo(0, y); }
+    },
+    'backup-off': async () => {
+      if (!(await confirmBox('Turn off the automatic backup? Backup files already saved are kept.', 'Yes, turn it off', 'No, keep it on', { safeFirst: true }))) return;
+      await saveSetting({ backupDir: '' }); renderSettings();
+    },
+    'restore-zip': async () => {
+      if (!(await confirmBox('Restoring replaces the records on this computer with the ones in the backup file. A safety copy of the current records is kept first. Go ahead?', 'Yes, choose the file', 'Cancel', { safeFirst: true }))) return;
+      try { const n = await api.restoreZip(); if (n != null) { await load(); notify('Restored ' + plural(n, 'record') + ' from the backup file.', { key: 'restore' }); } } catch (e) { fail('The backup could not be restored: ' + e.message + ' Nothing was changed.'); }
+    },
+    'restore-auto': async el => {
+      if (!(await confirmBox('Replace the records with the copy from ' + dateText(el.dataset.date + 'T12:00:00') + '? A safety copy of the current records is kept first.', 'Yes, restore it', 'Cancel', { safeFirst: true }))) return;
+      try { const n = await api.restoreAutoBackup(el.dataset.file); await load(); notify('Restored ' + plural(n, 'record') + '.', { key: 'restore' }); } catch (e) { fail('That copy could not be restored: ' + e.message + ' Nothing was changed.'); }
+    },
+    'backup': async () => { try { const p = await api.backup(); if (p) notify('A copy was saved.', { key: 'bk' }); } catch (e) { fail(e.message); } },
     'restore': async () => {
-      if (!(await confirmBox('Restoring replaces the records on this computer with the ones in the backup. Go ahead?', 'Yes, restore', 'Cancel'))) return;
-      try { const n = await api.restore(); if (n != null) { toast('Restored ' + n + ' records'); await load(); } } catch (e) { toast(e.message, true); }
+      if (!(await confirmBox('Restoring replaces the records on this computer with the ones in the copy. Go ahead?', 'Yes, restore', 'Cancel', { safeFirst: true }))) return;
+      try { const n = await api.restore(); if (n != null) { await load(); notify('Restored ' + plural(n, 'record') + '.', { key: 'restore' }); } } catch (e) { fail(e.message); }
     },
     'data-folder': () => api.openDataFolder(),
     'open-log': () => api.openLog(),
     'test-discogs': async el => {
       const out = document.getElementById('dtest');
-      el.disabled = true;
-      out.innerHTML = '<p class="muted">Testing…</p>';
+      el.disabled = true; out.innerHTML = '<p class="muted">Testing…</p>';
       try {
         const t = await api.testDiscogs();
-        out.innerHTML = '<p><span class="key-status on">The key works</span>' + (t.username ? ' (Discogs account: ' + esc(t.username) + ')' : '') + '.</p>' +
-          (t.conditionPrices ? '<p><span class="key-status on">Values by condition are turned on.</span></p>'
-            : '<p><span class="key-status off">Values by condition are not available yet.</span> Fill in Seller Settings on Discogs (link below), then test again. Until then you’ll see the cheapest copy for sale.</p>');
-      } catch (e) { out.innerHTML = '<p><span class="key-status off">' + esc(e.message) + '</span></p>'; }
+        out.innerHTML = '<p><span class="key-status on">' + icon.check + ' The key works</span>' + (t.username ? ' (Discogs account: ' + esc(t.username) + ')' : '') + '.</p>' +
+          (t.conditionPrices ? '<p><span class="key-status on">' + icon.check + ' Prices by condition are turned on.</span></p>'
+            : '<p><span class="key-status off">! Prices by condition are not available yet.</span> Fill in Seller Settings on Discogs (link below), then test again. Until then you’ll see the cheapest copy for sale.</p>');
+      } catch (e) { out.innerHTML = '<p><span class="key-status off">! ' + esc(e.message) + '</span></p>'; }
       el.disabled = false;
     }
   };
 
   document.addEventListener('click', e => {
     const nav = e.target.closest('[data-view]');
-    if (nav) {
+    if (nav && !modalWrap.contains(nav)) {
       e.preventDefault();
-      if (S.view === 'edit' && S.edit && S.edit.dirty) {
-        confirmBox('Leave without saving your changes?', 'Yes, leave', 'No, stay here').then(ok => { if (ok) { S.edit = null; go(nav.dataset.view); } });
-        return;
-      }
-      if (S.view === 'edit') S.edit = null;
-      go(nav.dataset.view); return;
+      const v = nav.dataset.view;
+      // The menu always opens a list showing everything, so a search or filter left on from before can't hide records.
+      if (nav.closest('#nav') && S.br[v]) go(v).then(ok => { if (ok) { S.br[v] = freshBr(); renderBrowse(); } });
+      else go(v);
+      return;
     }
     const el = e.target.closest('[data-action]');
-    if (!el || modalWrap.contains(el)) return;
+    if (!el || modalWrap.contains(el) || el.disabled) return;
     e.preventDefault();
     const fn = actions[el.dataset.action];
-    if (fn) Promise.resolve(fn(el)).catch(err => toast(err.message, true));
+    if (fn) Promise.resolve(fn(el)).catch(err => fail(err.message));
   });
-
   document.addEventListener('submit', async e => {
     const form = e.target.closest('[data-form]');
     if (!form) return;
     e.preventDefault();
-    const kind = form.dataset.form;
-    if (kind === 'search') {
+    if (form.dataset.form === 'search') {
       const t = form.querySelector('input').value.trim();
-      S.add.name = t;
-      if (!t) { toast('Please type what you are looking for.', true); focusName(); return; }
-      await runSearch(searchTries(t));
-    } else if (kind === 'edit') {
-      await saveEditor();
-    } else if (kind === 'discogs' || kind === 'claude') {
+      S.add.q = t;
+      if (!t) { fail('Please type what you are looking for first.', { key: 'empty' }); form.querySelector('input').focus(); return; }
+      S.notices = S.notices.filter(n => n.key !== 'empty'); renderNotices();
+      await runSearch(false);
+    } else if (form.dataset.form === 'discogs') {
       const v = form.querySelector('input').value.trim();
-      if (!v) { toast('Please paste the key first.', true); return; }
-      try {
-        S.settings = await api.saveSettings(kind === 'discogs' ? { discogsToken: v } : { anthropicKey: v });
-        toast('Key saved'); renderSettings();
-      } catch (err) { toast(err.message, true); }
+      if (!v) { fail('Please paste the key first.'); return; }
+      try { S.settings = { ...S.settings, ...(await api.saveSettings({ discogsToken: v })) }; toast('Key saved'); renderSettings(); } catch (err) { fail(err.message); }
     }
   });
-
-  main.addEventListener('input', e => {
-    if (e.target.id === 'q') { S.q = e.target.value; S.limit = 150; renderGrid(); }
-    if (S.view === 'edit' && e.target.closest('form[data-form="edit"]')) {
+  let searchTimer = 0;
+  view.addEventListener('input', e => {
+    const t = e.target;
+    if (t.id === 'q') { B().q = t.value; B().limit = PAGE; clearTimeout(searchTimer); searchTimer = setTimeout(renderResults, S.records.length > 2000 ? 160 : 40); return; }
+    if (t.id === 'addq') { S.add.q = t.value; return; }
+    if (t.dataset && t.dataset.f && S.edit) {
+      if (t.dataset.f === 'songs') S.edit.songsText = t.value; else S.edit.rec[t.dataset.f] = t.value;
       markDirty();
-      if (e.target.id === 'e-myValue') { S.edit.rec.myValue = e.target.value; refreshEditValue(); }
+      if (t.dataset.f === 'myValue') {
+        const c = document.getElementById('counted'), m = market(S.edit.rec), mine = parseMoney(t.value);
+        if (c) c.innerHTML = '<strong>Counted in your total:</strong> ' + (mine ? esc(money(mine)) + ' (your own value)' : m ? esc(money(m.amount)) + ' (the market estimate)' : 'nothing yet');
+      }
     }
   });
-  main.addEventListener('change', async e => {
+  view.addEventListener('change', async e => {
     const t = e.target;
     if (t.dataset && t.dataset.map) { S.imp.map[t.dataset.map] = Number(t.value); renderImport(); return; }
     if (t.id === 'imp-header') { S.imp.hasHeader = t.checked; renderImport(); return; }
     if (t.id === 'imp-values') { S.imp.values = t.checked; renderImport(); return; }
     if (t.id === 'imp-dupes') { S.imp.skipDupes = t.checked; return; }
     if (t.id === 'imp-now') { S.imp.lookupNow = t.checked; renderImport(); return; }
-    if (t.id === 'sort') { S.sort = t.value; S.limit = 150; renderGrid(); return; }
-    if (t.dataset && t.dataset.field) {
-      const r = byId(t.dataset.id); if (!r) return;
-      try { await saveRec({ ...r, [t.dataset.field]: t.value }); toast('Saved'); } catch (err) { toast(err.message, true); }
-    }
+    if (t.id === 'filter') { B().filter = t.value; B().limit = PAGE; renderResults(); return; }
+    if (t.id === 'sort') { B().limit = PAGE; await saveSetting({ sort: t.value }); renderResults(); return; }
+    if (t.id === 'preview-on') { await saveSetting({ preview: t.checked }); renderBrowse(); return; }
+    if (t.id === 'backup-keep') { await saveSetting({ backupKeep: Number(t.value) }); toast('Saved'); }
   });
-  // Hide search thumbnails that have no picture.
-  main.addEventListener('error', e => {
+  // Pictures that can't be shown are replaced by the plain record design.
+  document.addEventListener('error', e => {
     const img = e.target;
-    if (img.tagName !== 'IMG') return;
+    if (!img || img.tagName !== 'IMG') return;
     if (img.hasAttribute('data-hide-broken')) { img.style.visibility = 'hidden'; return; }
-    if (img.classList.contains('cover') || img.classList.contains('sleeve')) {
+    if (img.classList.contains('cover')) {
       const blank = document.createElement('div');
       blank.className = img.className + ' cover-blank';
       blank.setAttribute('aria-hidden', 'true');
       img.replaceWith(blank);
     }
   }, true);
+  // Resize between wide and narrow: the preview panel only shows on wide windows.
+  let wasWide = previewShown();
+  window.addEventListener('resize', () => { const w = previewShown(); if (w !== wasWide) { wasWide = w; if (['collection', 'wish', 'missing'].includes(S.view)) renderResults(); } });
 
   load();
 }

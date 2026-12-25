@@ -247,15 +247,73 @@ const MB_RELEASE = {
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dest, 'records.json'), 'utf8')).secrets, {});
   });
 
-  await t('cover files: saved, protected names, removed with the record', () => {
+  await t('removing goes to the trash; Undo brings it back with its pictures', () => {
     const s = new Store(dir, fakeCrypt);
     const name = s.writeCover(Buffer.from('img'), 'jpeg');
     assert.ok(/^[a-f0-9]{16}\.jpg$/.test(name));
     assert.strictEqual(s.coverPath('../../evil.txt'), null);
-    const r = s.upsert({ title: 'X', coverFront: name });
-    assert.ok(fs.existsSync(s.coverPath(name)));
+    const photo = s.writeCover(Buffer.from('mine'), 'png');
+    const r = s.upsert({ title: 'X', coverFront: name, photos: [photo, '../bad'] });
+    assert.deepStrictEqual(r.photos, [photo]);
     s.remove(r.id);
+    assert.ok(!s.all().some(x => x.id === r.id));
+    assert.ok(fs.existsSync(s.coverPath(name)) && fs.existsSync(s.coverPath(photo)));
+    const back = s.undoRemove(r.id);
+    assert.strictEqual(back.title, 'X'); assert.deepStrictEqual(back.photos, [photo]);
+  });
+
+  await t('trash older than 30 days is emptied, pictures and all', () => {
+    const s = new Store(dir, fakeCrypt);
+    const name = s.writeCover(Buffer.from('img'), 'jpeg');
+    const r = s.upsert({ title: 'Old', coverFront: name });
+    s.remove(r.id);
+    s.data.trash[0].deletedAt = new Date(Date.now() - 31 * 86400000).toISOString();
+    assert.strictEqual(s.emptyOldTrash(), 1);
     assert.ok(!fs.existsSync(s.coverPath(name)));
+  });
+
+  await t('automatic daily backups can be listed and restored', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-'));
+    const s = new Store(d, fakeCrypt);
+    s.upsert({ title: 'Keep me' });
+    s.autoBackup(); s.autoBackup();
+    const list = s.listAutoBackups();
+    assert.strictEqual(list.length, 1); assert.strictEqual(list[0].count, 1);
+    s.upsert({ title: 'Added later' });
+    assert.strictEqual(s.restoreAutoBackup(list[0].file), 1);
+    assert.strictEqual(s.all()[0].title, 'Keep me');
+    assert.throws(() => s.restoreAutoBackup('../records.json'));
+  });
+
+  await t('backup file (.zip): written, old ones tidied, restored on a fresh computer', async () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zipsrc-'));
+    const s = new Store(d, fakeCrypt);
+    const pic = s.writeCover(Buffer.alloc(5000, 7), 'jpg');
+    s.upsert({ title: 'Hound Dog', artist: 'Elvis Presley', coverFront: pic, notes: 'Ünïcode ok' });
+    s.setSettings({ discogsToken: 'SECRET', recordType: '7' });
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'zipout-'));
+    for (let i = 0; i < 4; i++) fs.writeFileSync(path.join(out, "Killion's Record Shelf backup 2020-01-0" + (i + 1) + '.zip'), 'old');
+    const st = await s.zipBackup(out, 3);
+    assert.ok(fs.existsSync(st.file));
+    assert.strictEqual(fs.readdirSync(out).filter(f => f.endsWith('.zip')).length, 3);
+    assert.ok(!fs.readFileSync(st.file).includes(Buffer.from('SECRET')));
+    const { readZip } = require('../src/zip');
+    const z = await readZip(st.file);
+    assert.deepStrictEqual(z.entries.map(e => e.name).sort(), ['covers/' + pic, 'records.json']);
+    const fresh = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'zipnew-')), fakeCrypt);
+    fresh.setSettings({ backupDir: 'C:\\Backups' });
+    assert.strictEqual(await fresh.restoreZip(st.file), 1);
+    assert.strictEqual(fresh.all()[0].notes, 'Ünïcode ok');
+    assert.strictEqual(fresh.data.settings.recordType, '7');
+    assert.strictEqual(fresh.data.settings.backupDir, 'C:\\Backups');
+    assert.ok(fs.existsSync(fresh.coverPath(pic)));
+    await assert.rejects(fresh.restoreZip(path.join(out, "Killion's Record Shelf backup 2020-01-04.zip")), /not a backup/);
+  });
+
+  await t('memories, sleeve condition and pressing are kept', () => {
+    const s = new Store(dir, fakeCrypt);
+    const r = s.upsert({ title: 'M', memWhere: 'Ray’s Records, 1985', memWho: 'Mom', memories: 'First dance', sleeveCondition: 'Good', pressing: 'First pressing' });
+    assert.deepStrictEqual([r.memWhere, r.memWho, r.memories, r.sleeveCondition, r.pressing], ['Ray’s Records, 1985', 'Mom', 'First dance', 'Good', 'First pressing']);
   });
 
   await t('restores a backup into a fresh computer', () => {

@@ -2,14 +2,17 @@
 
 A large-print record collection program for Windows 8, 8.1, 10 and 11.
 
-- **Add a record** with one big search box at the top: type the artist and title, the number printed on the label (like `47-6604`), or the barcode, then press *This one*. If it can't be found, *Type it in myself* opens the full form, where you can add your own photo of the sleeve from the computer, the webcam, or by dragging it in.
-- **Only his kind of record**: in Settings choose 7-inch singles (45s), 12-inch LPs, 12-inch singles, 10-inch, 78s, any vinyl, or anything. Searches, list imports and value look-ups then only use that kind. If nothing of that kind exists, other kinds are shown, clearly marked, and *Not here? Show every kind of record* searches everything once.
-- **Import a list**: bring in a CSV saved from Excel, Google Sheets or a Discogs collection export. Every record is looked up automatically (see below).
-- **Sleeve pictures are fetched automatically** (front and back) from the free Cover Art Archive. Your own photo is used if there isn't one, and you can swap pictures at any time.
-- **"Do I have the picture sleeve?"** Every record is marked Have picture sleeve / Need picture sleeve. Use the *Need a picture sleeve* filter as a shopping list.
-- **Sleeve info**: songs by side, running times, label, catalog number, country, producer and other credits (from MusicBrainz).
-- **Value** for the record's condition from real Discogs sales, with one-click links to Discogs and eBay sold listings.
-- **Wish list**, **value report** (print, PDF or spreadsheet), **read aloud**, **three text sizes**, and **backup to a USB stick**.
+Version 2 is designed for an 80-year-old collector: large Atkinson Hyperlegible text in three remembered sizes (Standard, Large, Extra large), big buttons with words on them, a tick as well as a colour on every choice, keyboard support with clear focus rings, and screens that rearrange themselves rather than scroll sideways at any text size.
+
+- **My Collection** is the home page: summary cards (records owned, total estimated value, missing picture sleeves, wish list), one big search, a *Show* filter, sorting, grid or list layout, and an optional preview panel. The layout, sort and preview choices are remembered.
+- **Add a Record** in three steps (Find, Confirm, Save): search by name, catalog number or barcode (a USB barcode reader works too), check *Is this your record?* with the details side by side, then save with only the details you know. *Enter it myself* takes your own photos of the sleeve and label. Photos can't look a record up by themselves. Adding a record you already have asks first.
+- **Record page**: large front and back pictures (click to enlarge), your own photo gallery kept apart from pictures found online, picture sleeve and sleeve condition, record condition in plain words with the standard grade, value, all the details, songs, **My memories** (where I got it, who from, memories) and notes. Nothing changes until *Save changes*, and leaving with unsaved changes asks first.
+- **Values**: the estimated market value (Discogs), your own valuation, what you paid, the source and the date checked are all shown separately. A record with no price says *Not yet valued*, never $0. Totals only count valued records and say how many are not valued yet. Updating never touches your own value, and a failed or empty update keeps the last known value.
+- **Collection Value**: totals, coverage, most valuable records, value the unvalued records or update all of them (resumable), print, PDF or spreadsheet.
+- **Missing Sleeves** and **Wish List** pages, each printable as a checklist.
+- **Safety**: removing a record can be undone for 30 days; a copy of the record list is kept inside the program each day (two weeks); and an **automatic daily backup file (.zip)** with all pictures goes to a folder you choose on the computer. Restoring always keeps a safety copy first. Problems stay on screen until closed.
+- **Only his kind of record**: in Settings choose 7-inch singles (45s), 12-inch LPs, 12-inch singles, 10-inch, 78s, any vinyl, or anything.
+- **Import Records** from a CSV (Excel, Google Sheets, Discogs export), each looked up automatically. **Read it to me** reads a record aloud.
 - Everything is saved on the computer, so it works offline. The internet is only used for look-ups.
 
 ---
@@ -29,7 +32,7 @@ To publish a release: on GitHub open **Releases → Draft a new release**, type 
 2. Unzip this folder somewhere, for example `Documents\record-shelf`.
 3. Double-click **`Build-Installer.bat`**.
    The first run downloads the building blocks (a few minutes), runs the self-tests, then builds the installer.
-4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-1.5.0.exe`**.
+4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.0.0.exe`**.
 
 That one installer works on Windows 8, 8.1, 10 and 11, in both 32-bit and 64-bit versions.
 
@@ -37,7 +40,7 @@ To try the program without installing it, double-click **`Try-Without-Installing
 
 ## 2. Install it on the record collector's computer
 
-Copy `Killions-Record-Shelf-Setup-1.5.0.exe` over (on a USB stick, for example) and double-click it.
+Copy `Killions-Record-Shelf-Setup-2.0.0.exe` over (on a USB stick, for example) and double-click it.
 It installs without asking any questions, puts **Killion's Record Shelf** on the desktop and in the Start menu, and opens it.
 
 **"Windows protected your PC"**: Windows shows this for any program that isn't code-signed. Click **More info** and then **Run anyway**.
@@ -54,22 +57,20 @@ To avoid the warning, sign the installer with a code-signing certificate. Set `C
 
 The app looks for a value in this order, and labels which one it is showing:
 
-1. **Your value**: typed on the record's form. This always wins.
-2. **Worth about (condition)**: Discogs' suggested price for the condition you chose. Needs Seller Settings.
-3. **Cheapest copy for sale now** of that exact pressing.
-4. **Cheapest copy of any version** of the same album.
+1. **Your own valuation**: typed on the record's page. This is the one counted in totals, and updates never change it.
+2. **Estimated market value**: Discogs' suggested price for the condition you chose (needs Seller Settings), otherwise the cheapest copy of that pressing for sale, otherwise the cheapest copy of any version. The page says which one it is.
 
-If none of these exist, the record shows the reason instead of a price. To check every record again, use **Update all values** on the Value report page.
+If none exist, the record says *Not yet valued* and why. To check many records, use **Collection Value → Value the records with no value** or **Update every record**.
 Each look-up is written to `lookup.log` in the data folder (Settings → *Open the look-up log*), which shows exactly what Discogs answered.
 
 ## Importing a list he already has
 
 1. In Excel use **File › Save As › CSV**, or in Google Sheets use **File › Download › CSV**. Put one record on each row.
-2. In the app, press **Import a list** and choose the file, or drag it in.
+2. In the app, open **Import Records** and choose the file, or drag it in.
 3. Check the column guesses. Any column names work, such as *Artist / Band*, *Album / Title*, *Year*, *Label*, *Cat #*, *Barcode*, *Condition*, *Picture sleeve*, *Notes* and *Price paid*. A Discogs collection export is recognised as it is.
 4. Press **Import**. Every row is saved immediately, then looked up one by one for songs, details, sleeve pictures and, if a Discogs key is set, its value.
    - The look-up takes about 4 seconds a record, or about 9 with values. You can keep using the app, or press **Stop for now** and **Continue** another day.
-   - Barcodes and catalog numbers give the surest matches. A record that can't be matched for sure keeps what was in the list and is marked **Check this one**. Open it, press **Edit all the details**, then **Find this record online**.
+   - Barcodes and catalog numbers give the surest matches. A record that can't be matched for sure keeps what was in the list and is marked **Check this one**. Open it, then press **Find this record online**.
    - Records already on the shelf are skipped.
 
 ## Where things are saved
@@ -79,10 +80,15 @@ Each look-up is written to `lookup.log` in the data folder (Settings → *Open t
 - `records.json`: the collection. A spare copy, `records.json.bak`, is kept automatically.
 - `covers\`: the sleeve pictures.
 
-Use **Settings → Back up my collection** to copy everything to a USB stick, and **Restore from a backup** on a new computer.
+- `Automatic backups\`: a copy of the record list for each of the last 14 days the program was opened.
+- `trash` inside `records.json`: removed records, kept 30 days for Undo.
+
+**Automatic backup file:** in **Settings → Automatic backup**, press *Use my Documents folder* (or choose another folder). Once a day, a file called `Killion's Record Shelf backup YYYY-MM-DD.zip` with every record and picture is saved there, and only the newest few are kept. With the portable version on a USB stick, choose a folder on the computer, so the backup survives if the stick is lost; Settings warns if the folder is on the same drive. **Restore from a backup file** brings it all back on any computer.
 
 ## Keyboard
 
+- **Tab** / **Shift+Tab**: move between buttons; **Enter** presses one; **Escape** closes a message box
+- **Ctrl+F**: jump to the search box; **Ctrl+S**: save the record you are on
 - **Ctrl +** / **Ctrl −** / **Ctrl 0**: zoom in, zoom out, reset zoom
 - **F5**: refresh the screen
 - **F12**: developer tools, for troubleshooting
@@ -100,8 +106,9 @@ npm run dist       # build the NSIS installer (x64 + ia32) into dist\
 - `preload.js`: the small, safe set of functions the screen is allowed to call
 - `src/lookup.js`: MusicBrainz search and details, Cover Art Archive, Discogs prices
 - `src/store.js`: JSON storage, cover files, encrypted keys, backup and restore
-- `renderer/`: the interface (plain HTML, CSS and JavaScript)
-- `test/`: offline tests, plus `ui.test.js` / `ui-mock.js` to click through the screen in a browser with sample data
+- `src/zip.js`: the small .zip writer and reader for backup files
+- `renderer/`: the interface (plain HTML, CSS and JavaScript). `styles.css` holds the design tokens, `components.js` the shared building blocks, `app.js` the screens. The font is Atkinson Hyperlegible (SIL Open Font License, `renderer/fonts/OFL.txt`).
+- `test/`: offline tests; `ui.test.js` / `ui-mock.js` click through every workflow in a browser with sample data at 1366×768 and 1920×1080 and with Extra large text; `perf.test.js` times the screens with a real-sized collection
 
 **Why Electron 22:** it is the last Electron version that runs on Windows 7, 8 and 8.1. It no longer gets security updates. That is a small risk for an app that only contacts MusicBrainz, the Cover Art Archive and Discogs, and never shows outside web pages.
 If every computer is on Windows 10 or 11, change `"electron"` in `package.json` to a current version and rebuild.
@@ -113,12 +120,12 @@ Record details come from MusicBrainz (CC0) and pictures from the Cover Art Archi
 **The portable version is the easiest.** `Killions-Record-Shelf-Portable-x.x.x.exe` needs no installing, and keeps everything (records, sleeve pictures, settings and the Discogs key) in a folder called *Killion's Record Shelf Data*, right next to the program.
 
 1. Make a folder, for example on a USB stick, and put the portable exe in it.
-2. Run it on your own computer and set it up: in **Settings** choose the kind of records (e.g. 7-inch singles), the text size and the Discogs key, then use **Import a list**.
+2. Run it on your own computer and set it up: in **Settings** choose the kind of records (e.g. 7-inch singles), the text size and the Discogs key, then use **Import Records**. Also turn on the **Automatic backup** to a folder on his computer once it is there.
 3. Close it and copy the **whole folder** (the exe and the *Data* folder) to the other computer, for example into Documents.
 4. On that computer, right-click the exe and choose **Send to › Desktop (create shortcut)**.
 
 The portable version takes a few extra seconds to open, because it unpacks itself each time.
 
-**With the installer:** on the first computer go to **Settings › Back up my collection**. Install on the other computer, then use **Settings › Restore from a backup**. Records, pictures and settings come across. The Discogs key has to be pasted in again, because the installed version locks it to the computer it was typed on.
+**With the installer:** on the first computer go to **Settings › Automatic backup › Back up now**. Install on the other computer, then use **Settings › Restore from a backup file**. Records, pictures and settings come across. The Discogs key has to be pasted in again, because the installed version locks it to the computer it was typed on.
 
 **From ORGANIZE! Your Collection:** see `tools/organize-import/README.md`.

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-text="1">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob: https:; media-src 'self' blob: mediastream:; font-src 'self' file: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
@@ -8,40 +8,31 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<a class="sr-only" href="#main">Skip to the page</a>
 <div class="app">
   <aside class="side" aria-label="Main menu">
     <div class="brand">
       <div class="disc spin" aria-hidden="true"></div>
-      <div class="brand-name">Killion's Record Shelf</div>
+      <div class="brand-name">Killion's Record Shelf<small>A lifetime of music</small></div>
     </div>
-    <nav class="nav">
-      <button class="nav-btn" data-view="records">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>My Records</button>
-      <button class="nav-btn" data-view="add">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a record</button>
-      <button class="nav-btn" data-view="import">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16"/></svg>Import a list</button>
-      <button class="nav-btn" data-view="wish">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Wish list</button>
-      <button class="nav-btn" data-view="report">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/></svg>Value report</button>
-      <button class="nav-btn" data-view="settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Settings</button>
-      <button class="nav-btn" data-view="help">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>Help</button>
-    </nav>
-    <div class="textsize">
-      <div class="textsize-label">Text size</div>
-      <div class="textsize-row">
-        <button class="ts-btn" data-action="text-smaller" aria-label="Smaller text">A −</button>
-        <button class="ts-btn big" data-action="text-bigger" aria-label="Bigger text">A +</button>
+    <nav class="nav" id="nav" aria-label="Pages"></nav>
+    <div class="side-foot">
+      <div class="label" id="ts-label">Text size</div>
+      <div class="textsize" role="group" aria-labelledby="ts-label">
+        <button type="button" data-action="text-size" data-v="1" aria-pressed="true">A<span>Standard</span></button>
+        <button type="button" data-action="text-size" data-v="2" aria-pressed="false" style="font-size:1.15rem">A<span>Large</span></button>
+        <button type="button" data-action="text-size" data-v="3" aria-pressed="false" style="font-size:1.35rem">A<span>Extra large</span></button>
       </div>
     </div>
   </aside>
-  <main id="main" tabindex="-1"></main>
+  <main id="main" tabindex="-1">
+    <div id="notices" class="notices" aria-live="polite"></div>
+    <div id="view"></div>
+  </main>
 </div>
 <div id="modal" class="modal-wrap" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="components.js"></script>
 <script src="csvimport.js"></script>
 <script src="app.js"></script>
 </body>

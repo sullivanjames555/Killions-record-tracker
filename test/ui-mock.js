@@ -16,13 +16,21 @@
     { id: 'r6', list: 'wish', title: 'Moonlight Sessions', artist: 'Ada Bell Quartet', year: '1962', frontUrl: svg('#101218', '#2B2F3A', '#F1E7D0'), prices: { vgp: 70 }, tracks: [], credits: [], addedAt: new Date(now - 6000).toISOString() }
   ];
   if (window.__seed) records = window.__seed; // a big real collection for speed tests
-  let settings = { textSize: 2, hasDiscogs: true, hasClaude: false, dataDir: 'C:\\Users\\Jim\\AppData\\Roaming\\Killion\'s Record Shelf' };
+  let trash = [];
+  let settings = { textSize: 1, backupKeep: 5, hasDiscogs: true, hasClaude: false, dataDir: 'C:\\Users\\Jim\\AppData\\Roaming\\Killion\'s Record Shelf' };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   let n = 100;
   window.shelf = {
-    load: async () => ({ records: JSON.parse(JSON.stringify(records)), settings, version: '1.0.0' }),
+    load: async () => ({ records: JSON.parse(JSON.stringify(records)), settings, version: '2.0.0' }),
     saveRecord: async r => { r = { ...r, id: r.id || 'n' + (n++), addedAt: r.addedAt || new Date().toISOString() }; const i = records.findIndex(x => x.id === r.id); if (i >= 0) records[i] = r; else records.unshift(r); return r; },
-    deleteRecord: async id => { records = records.filter(r => r.id !== id); return true; },
+    deleteRecord: async id => { trash = trash.concat(records.filter(r => r.id === id)); records = records.filter(r => r.id !== id); return true; },
+    undoDelete: async id => { const r = trash.find(x => x.id === id); if (!r) return null; trash = trash.filter(x => x !== r); records.unshift(r); return r; },
+    autoBackups: async () => [{ file: 'records 2026-12-24.json', date: '2026-12-24', count: records.length }, { file: 'records 2026-12-23.json', date: '2026-12-23', count: records.length - 1 }],
+    restoreAutoBackup: async () => records.length,
+    suggestBackupDir: async () => ({ dir: 'C:\\Users\\Jim\\Documents\\Killion\'s Record Shelf Backups', sameDrive: false }),
+    chooseBackupDir: async () => ({ dir: 'E:\\Backups', sameDrive: true }),
+    zipBackupNow: async () => { await wait(200); const st = { at: new Date().toISOString(), file: settings.backupDir + "\\Killion's Record Shelf backup 2026-12-24.zip", bytes: 1000, records: records.length }; settings.backupStatus = st; return st; },
+    restoreZip: async () => records.length,
     saveImage: async d => ({ name: 'img' + (n++) + '.jpg', url: d }),
     search: async q => { await wait(150);
       const want = JSON.stringify(q).toLowerCase();
