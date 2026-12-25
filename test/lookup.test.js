@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const L = require('../src/lookup');
 L.setPacing(false); // no need to wait between made-up answers
-const { Store } = require('../src/store');
+const { Store, sanitizeRecord } = require('../src/store');
 
 let passed = 0;
 async function t(name, fn) {
@@ -310,6 +310,13 @@ const MB_RELEASE = {
     await assert.rejects(fresh.restoreZip(path.join(out, "Killion's Record Shelf backup 2020-01-04.zip")), /not a backup/);
   });
 
+  await t('his photo from an older version moves in front; online pictures stay separate', () => {
+    const r = sanitizeRecord({ title: 'A', coverFront: 'mine.jpg', coverSource: 'photo', coverBack: 'online-back.jpg', photos: ['two.jpg'], userPhoto: 'old.jpg' });
+    assert.deepStrictEqual(r.photos, ['old.jpg', 'mine.jpg', 'two.jpg']);
+    assert.strictEqual(r.coverFront, '');
+    assert.strictEqual(r.coverBack, 'online-back.jpg');
+  });
+
   await t('memories, sleeve condition and pressing are kept', () => {
     const s = new Store(dir, fakeCrypt);
     const r = s.upsert({ title: 'M', memWhere: 'Ray’s Records, 1985', memWho: 'Mom', memories: 'First dance', sleeveCondition: 'Good', pressing: 'First pressing' });
@@ -326,7 +333,7 @@ const MB_RELEASE = {
   });
 
   await t('missing prices stay missing (no more $0)', () => {
-    const { sanitizeRecord } = require('../src/store');
+    // (sanitizeRecord is imported at the top)
     const r = sanitizeRecord({ title: 'Elvis', prices: { nm: null, vgp: undefined, vg: '', g: 0, lowest: 0, forSale: 0, anyLowest: 7.5, note: 'needsSeller' } });
     assert.deepStrictEqual([r.prices.nm, r.prices.vgp, r.prices.vg, r.prices.g, r.prices.lowest, r.prices.anyLowest], [null, null, null, null, null, 7.5]);
     assert.strictEqual(r.prices.forSale, 0);

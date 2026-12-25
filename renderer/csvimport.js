@@ -119,6 +119,54 @@
   function yearFrom(s) { const m = /\b(18|19|20)\d{2}\b/.exec(String(s || '')); return m ? m[0] : ''; }
   function money(s) { const n = parseFloat(String(s || '').replace(/[^0-9.]/g, '')); return isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : ''; }
 
+  // ---------- notes written by the ORGANIZE! converter: "Record condition: Excellent", "Billboard: peaked at #12; ..." ----------
+  // The structured lines become real fields; the rest of the note stays a note, and the old program's codes are kept apart.
+  const OLD_GRADE = { excellent: 'vgp', good: 'vg', fair: 'g', poor: 'g' };
+  function oldGrade(word) {
+    const w = String(word || '').trim().toLowerCase();
+    return OLD_GRADE[w] || parseCondition(w);
+  }
+  function parseOldNotes(text) {
+    const out = { fields: {}, notes: '', oldNotes: '' };
+    const keep = [], old = [];
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      let m;
+      if ((m = /^Record condition:\s*(.+)$/i.exec(line))) { out.fields.oldCondition = m[1].trim(); const g = oldGrade(m[1]); if (g) out.fields.condition = g; }
+      else if ((m = /^Picture sleeve condition:\s*(.+)$/i.exec(line))) { out.fields.oldSleeveCondition = m[1].trim(); const g = oldGrade(m[1]); if (g) { out.fields.sleeveCondition = g; out.fields.haveCover = true; } }
+      else if ((m = /^Billboard:\s*(.+)$/i.exec(line))) {
+        out.fields.chart = m[1].trim();
+        const pk = /peaked at #\s*(\d{1,3})/i.exec(m[1]);
+        if (pk) out.fields.chartPeak = pk[1];
+      }
+      else if ((m = /^Type:\s*(.+)$/i.exec(line))) out.fields.musicType = m[1].trim();
+      else if ((m = /^Copies:\s*(.+)$/i.exec(line))) out.fields.pressing = m[1].trim().replace(/^./, c => c.toUpperCase());
+      else if ((m = /^Old value:\s*(.+)$/i.exec(line))) out.fields.oldValue = m[1].trim();
+      else if (/^(Label condition code|Picture sleeve code in old program|Mark after the catalog number in the old program|From the .+ list in the old program)\b/i.test(line)) old.push(line);
+      else keep.push(raw.replace(/\s+$/, ''));
+    }
+    out.notes = keep.join('\n');
+    out.oldNotes = old.join('\n');
+    out.found = Object.keys(out.fields).length > 0 || old.length > 0;
+    return out;
+  }
+  // Fills a record from its notes, without overwriting anything already filled in.
+  function applyOldNotes(r) {
+    if (!r || r.notesParsed || !r.notes) return false;
+    const p = parseOldNotes(r.notes);
+    if (!p.found) return false;
+    for (const [k, v] of Object.entries(p.fields)) {
+      if (k === 'condition') { r.condition = v; continue; } // the same source as the Condition column, so they agree
+      if (k === 'haveCover') { if (r.haveCover !== false) r.haveCover = true; continue; }
+      if (r[k] === undefined || r[k] === null || r[k] === '') r[k] = v;
+    }
+    r.notes = p.notes;
+    if (p.oldNotes) r.oldNotes = r.oldNotes ? r.oldNotes + '\n' + p.oldNotes : p.oldNotes;
+    r.notesParsed = '1';
+    return true;
+  }
+
   function rowToRecord(row, map, opts = {}) {
     const get = k => (map[k] >= 0 && map[k] < row.length ? String(row[map[k]] || '').trim() : '');
     let artist = get('artist'), title = get('title');
@@ -141,6 +189,7 @@
       discogsId: /^\d+$/.test(get('discogsId')) ? get('discogsId') : '',
       importStatus: 'pending'
     };
+    applyOldNotes(r);
     return r;
   }
 
@@ -186,7 +235,7 @@
 
   function dupKey(r) { return [norm(r.artist), norm(r.title), catKey(r.catno)].join('|'); }
 
-  const api = { decode, detectDelimiter, parseCSV, FIELDS, detectColumns, parseCondition, parseSleeve, yearFrom, rowToRecord, norm, similarity, scoreMatch, pickBest, dupKey };
+  const api = { decode, detectDelimiter, parseCSV, FIELDS, detectColumns, parseCondition, parseSleeve, yearFrom, rowToRecord, parseOldNotes, applyOldNotes, norm, similarity, scoreMatch, pickBest, dupKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CsvImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -92,6 +92,27 @@ const assert = require('assert');
   R.noneForSale = await page.textContent('#valuation .basis');
   assert.ok(/Nobody has this record/.test(R.noneForSale));
 
+  // ---- Billboard, the old program's grades, and his photo in front of the online pictures ----
+  await page.click('[data-action="back"]');
+  await page.selectOption('#filter', 'number1');
+  assert.strictEqual(await page.$$eval('.rcard', t => t.length), 1);
+  R.chartBadge = await page.textContent('.rcard .badge.chart');
+  await page.click('.rcard:has-text("Midnight Harbor")');
+  R.chartCard = await page.textContent('.chart-card h2');
+  assert.strictEqual(R.chartCard, 'A number one hit on Billboard');
+  R.oldWord = await page.textContent('#c-cond .old-word');
+  assert.ok(R.oldWord.includes('Excellent') && R.oldWord.includes('Very good'));
+  R.firstPic = await page.textContent('#pics .cap .badge');
+  assert.ok(R.firstPic.includes('Your photo'), 'his photo is shown first');
+  R.thumbs = await page.$$eval('#pics .thumb span', t => t.map(x => x.textContent));
+  assert.deepStrictEqual(R.thumbs, ['Yours', 'Online', 'Online']);
+  await full('05b-record-chart-gallery');
+  await page.click('#pics .thumb >> nth=1');
+  assert.ok((await page.textContent('#pics .cap .badge')).includes('Found online'));
+  await page.click('[data-action="back"]');
+  await page.selectOption('#filter', 'all');
+  await page.click('.rcard:has-text("Copper Canyon")');
+
   // ---- remove and undo ----
   await page.click('[data-action="delete"]');
   await page.click('[data-modal="yes"]');
@@ -186,8 +207,12 @@ const assert = require('assert');
   await page.waitForSelector('.notice:has-text("now in your collection")');
   R.wishLeft = await page.textContent('[data-view="wish"] .count');
 
-  // ---- settings: backup ----
+  // ---- settings: background look-ups can be turned off ----
   await page.click('[data-view="settings"]');
+  await page.click('[data-action="auto-lookup"][data-v="off"]');
+  await page.click('[data-action="auto-lookup"][data-v="on"]');
+  assert.strictEqual(await page.getAttribute('[data-action="auto-lookup"][data-v="on"]', 'aria-pressed'), 'true');
+  // ---- settings: backup ----
   await page.click('[data-action="backup-suggest"]');
   await page.waitForSelector('.notice:has-text("Backup saved")');
   await page.click('#m-auto summary'); await page.waitForSelector('#auto-list .list');
@@ -203,11 +228,15 @@ const assert = require('assert');
   await page.waitForSelector('.map-grid');
   R.found = await page.textContent('.wide-panel h2');
   await page.click('[data-action="imp-start"]');
-  await page.waitForSelector('[data-action="imp-see"]', { timeout: 30000 });
-  R.run = (await page.textContent('#imp-run')).replace(/\s+/g, ' ').slice(0, 120);
-  await page.click('[data-action="imp-see-check"]');
   await page.waitForSelector('.rcard');
+  await page.waitForFunction(() => { const b = document.querySelector('.bg-banner'); return b && !b.hidden; });
+  R.bgBanner = (await page.textContent('.bg-banner')).replace(/\s+/g, ' ');
+  await shot('22-background-lookup');
+  await page.waitForFunction(() => { const b = document.querySelector('.bg-banner'); return b && b.hidden; }, { timeout: 90000 });
+  await page.selectOption('#filter', 'check');
   R.toCheck = await page.$$eval('.rcard .t', t => t.map(x => x.textContent));
+  assert.deepStrictEqual(R.toCheck, ['Garage Tapes Vol. 3']);
+  await page.selectOption('#filter', 'all');
 
   // ---- big screen, then Extra large text on the small screen ----
   await page.click('[data-view="collection"]');

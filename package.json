@@ -1,7 +1,7 @@
 {
   "name": "killions-record-shelf",
   "productName": "Killion's Record Shelf",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "A large-print record collection app: covers, sleeve info and values, made easy.",
   "main": "main.js",
   "author": "James Sullivan",
@@ -50,7 +50,7 @@
       "deleteAppDataOnUninstall": false
     },
     "portable": {
-      "artifactName": "Killions-Record-Shelf-Portable-${version}.${ext}",
+      "artifactName": "Killions-Record-Shelf-Portable.${ext}",
       "unpackDirName": "KillionsRecordShelf"
     }
   }

@@ -25,6 +25,8 @@
     { v: 'vg', label: 'Good', desc: 'Creases, small tears or writing.' },
     { v: 'g', label: 'Worn', desc: 'Large tears, stains or split seams.' }
   ];
+  // His old program used Excellent / Good / Fair. How they line up with the grades used here:
+  const OLD_SCALE = { excellent: '“Excellent” there is “Very good” (VG+) here.', good: '“Good” is the same here (VG).', fair: '“Fair” there is “Worn” (G) here.' };
   const condOf = id => COND.find(c => c.v === id) || COND[1];
   const condLabel = id => condOf(id).label;
   // Keep in step with TYPES in src/lookup.js
@@ -34,9 +36,9 @@
   ];
   const typeInfo = id => RECORD_TYPES.find(t => t[0] === id) || RECORD_TYPES[5];
   const FILTERS = [['all', 'All records'], ['have', 'Have the picture sleeve'], ['need', 'Need a picture sleeve'], ['unmarked', 'Picture sleeve not marked yet'],
-    ['novalue', 'Not yet valued'], ['check', 'Need checking (from the import)']];
+    ['novalue', 'Not yet valued'], ['charted', 'Billboard chart hits'], ['top10', 'Billboard Top 10 hits'], ['number1', 'Billboard number one hits'], ['check', 'Need checking (from the import)']];
   const SORTS = [['artist', 'Artist, A to Z'], ['title', 'Title, A to Z'], ['year', 'Year, oldest first'], ['year-new', 'Year, newest first'],
-    ['value', 'Value, highest first'], ['recent', 'Recently added']];
+    ['value', 'Value, highest first'], ['chart', 'Billboard peak, highest first'], ['recent', 'Recently added']];
   const PAGE = 150;
   const NAV = [
     ['add', 'Add a Record', 'plus', 'nav-add'], ['collection', 'My Collection', 'disc'], ['wish', 'Wish List', 'heart'], ['missing', 'Missing Sleeves', 'sleeve'],
@@ -218,15 +220,24 @@
     const img = await api.saveImage(dataUrl);
     if (S.edit !== E) return;
     const r = E.rec;
-    if (side === 'back') { r.coverBack = img.name; r.backUrl = img.url; r.backSource = 'photo'; E.userPickedBack = true; }
-    else if (side === 'front') { r.coverFront = img.name; r.frontUrl = img.url; r.coverSource = 'photo'; E.userPickedFront = true; }
-    else { r.photos = (r.photos || []).concat(img.name); r.photoUrls = (r.photoUrls || []).concat({ name: img.name, url: img.url }); }
-    if (E.pending && side !== 'photo') E.pending.cover = false;
+    // Every photo he adds is his own and goes in front of any picture found online.
+    r.photos = (r.photos || []).concat(img.name);
+    r.photoUrls = (r.photoUrls || []).concat({ name: img.name, url: img.url });
+    E.picSel = r.photos.length - 1;
     markDirty(); refreshPics();
-    toast(side === 'photo' ? 'Photo added. Press Save to keep it.' : 'Picture changed. Press Save to keep it.');
+    toast('Photo added. Press Save to keep it.');
   }
+  // His own photos first (the first one is the main picture), then the pictures found online.
+  function galleryItems(r) {
+    const own = (r.photoUrls || []).filter(p => safeUrl(p.url)).map((p, i) => ({ kind: 'mine', i, name: p.name, url: safeUrl(p.url), label: i === 0 ? 'Your photo (the main picture)' : 'Your photo ' + (i + 1) }));
+    const online = [];
+    if (safeUrl(r.frontUrl)) online.push({ kind: 'online', side: 'front', url: safeUrl(r.frontUrl), label: 'Front of the sleeve, found online' });
+    if (safeUrl(r.backUrl)) online.push({ kind: 'online', side: 'back', url: safeUrl(r.backUrl), label: 'Back of the sleeve, found online' });
+    return own.concat(online);
+  }
+  function mainPicUrl(r) { const g = galleryItems(r); return g.length ? g[0].url : safeUrl(r.photoUrl); }
   function coverImg(r, cls) {
-    const u = safeUrl(r.frontUrl || r.photoUrl || (r.photoUrls && r.photoUrls[0] && r.photoUrls[0].url));
+    const u = mainPicUrl(r);
     return u ? '<img class="' + cls + '" src="' + attr(u) + '" alt="" loading="lazy" decoding="async">' : '<div class="' + cls + ' cover-blank" aria-hidden="true"></div>';
   }
 
@@ -242,6 +253,7 @@
     } catch (e) { fail('Your records could not be opened: ' + e.message); }
     applyTextSize();
     go('collection', { force: true });
+    if (S.settings.autoLookup !== false) setTimeout(() => bgLoop(), 6000);
     if (S.settings.backupStatus && S.settings.backupStatus.error) {
       fail('The last backup file could not be saved: ' + S.settings.backupStatus.error + ' Check the backup folder in Settings.', { key: 'backup', act: () => go('settings'), actLabel: 'Open Settings' });
     }
@@ -302,6 +314,7 @@
     else if (v === 'import') renderImport();
     else if (v === 'settings') renderSettings();
     else if (v === 'help') renderHelp();
+    bgStatus();
   }
 
   // ================= My Collection, Wish List, Missing Sleeves =================
@@ -320,6 +333,9 @@
       case 'unmarked': return r.haveCover !== true && r.haveCover !== false;
       case 'novalue': return amountFor(r) == null;
       case 'check': return r.importStatus === 'notFound' || r.importStatus === 'pending';
+      case 'charted': return Number(r.chartPeak) > 0;
+      case 'top10': return Number(r.chartPeak) > 0 && Number(r.chartPeak) <= 10;
+      case 'number1': return Number(r.chartPeak) === 1;
       default: return true;
     }
   }
@@ -330,6 +346,7 @@
       year: (a, b) => String(a.year || '9999').localeCompare(String(b.year || '9999')) || collator.compare(sortName(a.artist), sortName(b.artist)),
       'year-new': (a, b) => String(b.year || '0').localeCompare(String(a.year || '0')) || collator.compare(sortName(a.artist), sortName(b.artist)),
       value: (a, b) => (amountFor(b) || 0) - (amountFor(a) || 0),
+      chart: (a, b) => (Number(a.chartPeak) || 999) - (Number(b.chartPeak) || 999) || collator.compare(sortName(a.artist), sortName(b.artist)),
       recent: (a, b) => String(b.addedAt).localeCompare(String(a.addedAt))
     };
     return rs.sort(by[how] || by.artist);
@@ -341,7 +358,7 @@
     const rs = baseList(S.view).filter(r => {
       if (!matchesFilter(r, f)) return false;
       if (!words.length) return true;
-      const hay = [r.title, r.artist, r.label, r.year, r.catno, r.barcode, r.notes, r.pressing].join(' ').toLowerCase();
+      const hay = [r.title, r.artist, r.label, r.year, r.catno, r.barcode, r.notes, r.pressing, r.musicType, r.memories, r.memWhere, r.memWho, r.chartPeak ? 'billboard #' + r.chartPeak : ''].join(' ').toLowerCase();
       return words.every(w => hay.includes(w));
     });
     return sortRecords(rs, S.settings.sort || 'artist');
@@ -352,6 +369,7 @@
     if (r.haveCover === false) return badge('need', 'Needs picture sleeve');
     return badge('unknown', 'Sleeve not marked');
   }
+  const chartBadge = r => { const n = Number(r.chartPeak); return n > 0 ? '<span class="badge chart' + (n === 1 ? ' top' : '') + '">' + (n <= 10 ? '★ ' : '') + 'Billboard #' + n + '</span>' : ''; };
   const checkBadge = r => r.importStatus === 'notFound' ? badge('check', 'Check this one') : r.importStatus === 'pending' ? badge('unknown', 'Not looked up yet') : '';
   const valueText = r => { const a = amountFor(r); return a != null ? '<span class="val">' + esc(money(a)) + '</span>' : '<span class="val none">Not yet valued</span>'; };
 
@@ -370,15 +388,11 @@
       sum('Wish list', w.toLocaleString(), w === 1 ? 'Record to look for' : 'Records to look for', { action: 'go-view', data: 'wish' }) + '</div>';
   }
   function jobBanners() {
-    let out = '';
-    const R = S.imp.run;
-    if (R && S.imp.stage === 'run') out += '<div class="banner"><span class="disc mini" aria-hidden="true"></span><span>Looking up your imported records: <strong>' + R.i.toLocaleString() + ' of ' + R.ids.length.toLocaleString() + '</strong></span>' + btn({ view: 'import', label: 'Show progress' }) + '</div>';
-    else { const n = pendingIds().length; if (n) out += '<div class="banner"><span><strong>' + plural(n, 'imported record') + '</strong> still ' + (n === 1 ? 'needs' : 'need') + ' looking up online.</span>' + btn({ action: 'imp-continue', label: 'Continue looking up', icon: 'refresh', cls: 'gold' }) + '</div>'; }
+    let out = '<div class="banner bg-banner" hidden></div>';
     const J = S.valJob;
     if (J && !J.done) out += '<div class="banner"><span class="disc mini" aria-hidden="true"></span><span>Updating values: <strong>' + J.i.toLocaleString() + ' of ' + J.ids.length.toLocaleString() + '</strong></span>' + btn({ view: 'value', label: 'Show progress' }) + '</div>';
     return out;
   }
-
   function renderBrowse() {
     const v = S.view, b = B();
     const all = baseList(v);
@@ -434,12 +448,12 @@
     else if (layout === 'list') {
       html = '<div class="list-head" aria-hidden="true"><span></span><span>Title and artist</span><span class="c-lab">Label and number</span><span class="c-sleeve">Picture sleeve</span><span class="r">Value</span></div><div class="list">' +
         rs.map(r => '<button type="button" class="lrow" data-action="open-rec" data-id="' + attr(r.id) + '"' + cur(r.id) + '>' + coverImg(r, 'cover') +
-          '<span><span class="t">' + esc(r.title || 'Untitled') + '</span><br><span class="a">' + esc([r.artist, r.year].filter(Boolean).join(' · ')) + '</span>' + (checkBadge(r) ? '<br>' + checkBadge(r) : '') + '</span>' +
+          '<span><span class="t">' + esc(r.title || 'Untitled') + '</span><br><span class="a">' + esc([r.artist, r.year].filter(Boolean).join(' · ')) + '</span>' + (chartBadge(r) || checkBadge(r) ? '<br>' + chartBadge(r) + ' ' + checkBadge(r) : '') + '</span>' +
           '<span class="lab c-lab">' + esc([r.label, r.catno].filter(Boolean).join(' ')) + '</span><span class="c-sleeve">' + sleeveBadge(r) + '</span>' + valueText(r) + '</button>').join('') + '</div>';
     } else {
       html = '<div class="grid">' + rs.map(r => '<button type="button" class="rcard" data-action="open-rec" data-id="' + attr(r.id) + '"' + cur(r.id) + '>' +
         '<span class="art">' + coverImg(r, 'cover') + '</span><span class="t">' + esc(r.title || 'Untitled') + '</span><span class="a">' + esc(r.artist) + '</span>' +
-        '<span class="meta"><span class="yr">' + esc(r.year) + '</span>' + valueText(r) + '</span><span class="badges">' + sleeveBadge(r) + checkBadge(r) + '</span></button>').join('') + '</div>';
+        '<span class="meta"><span class="yr">' + esc(r.year) + '</span>' + valueText(r) + '</span><span class="badges">' + chartBadge(r) + sleeveBadge(r) + checkBadge(r) + '</span></button>').join('') + '</div>';
     }
     if (left) html += '<div class="more-row"><span class="muted">Showing ' + rs.length.toLocaleString() + ' of ' + all.length.toLocaleString() + '</span>' + btn({ action: 'show-more', label: 'Show ' + Math.min(left, PAGE) + ' more', cls: 'tall' }) + '</div>';
     box.innerHTML = html;
@@ -455,7 +469,7 @@
       '<dl class="facts">' + [['Year', r.year], ['Label', r.label], ['Number', r.catno], ['Condition', r.list === 'wish' ? '' : condLabel(r.condition)]]
         .filter(x => x[1]).map(([k, x]) => '<dt>' + k + '</dt><dd>' + esc(x) + '</dd>').join('') +
       '<dt>Value</dt><dd>' + (v ? esc(money(v.amount)) + ' <span class="muted small">(' + esc(v.source === 'mine' ? 'your value' : 'estimate') + ')</span>' : 'Not yet valued') + '</dd></dl>' +
-      '<div class="badges row">' + sleeveBadge(r) + checkBadge(r) + '</div>' +
+      '<div class="badges row">' + chartBadge(r) + sleeveBadge(r) + checkBadge(r) + '</div>' +
       btn({ action: 'open-full', data: { id: r.id }, label: 'Open this record', cls: 'primary tall wide', icon: 'disc' }) +
       btn({ action: 'speak', data: { id: r.id }, label: 'Read it to me', icon: 'speaker', cls: 'quiet wide', id: 'speak-btn' });
   }
@@ -487,24 +501,32 @@
   // --- pieces shared by the record page and step 3 of "Add a record" ---
   function picsHtml(r) {
     const E = S.edit;
-    if (E && E.pending && E.pending.cover) {
-      return '<div class="pic"><div class="label">Picture sleeve</div><div class="cover cover-wait"><div class="disc" aria-hidden="true"></div><div>Finding the sleeve pictures…</div></div></div>';
+    const items = galleryItems(r);
+    const waiting = E && E.pending && E.pending.cover;
+    const sel = Math.max(0, Math.min(items.length - 1, (E && E.picSel) || 0));
+    const it = items[sel];
+    let html = '<div class="label">Pictures</div>';
+    if (it) {
+      html += '<div class="pic" data-drop="photo"><button type="button" class="pic-btn" data-action="enlarge" data-url="' + attr(it.url) + '" data-cap="' + attr(it.label) + '" aria-label="Make the picture bigger: ' + attr(it.label) + '">' +
+        '<img class="cover" src="' + attr(it.url) + '" alt="' + attr(it.label + ', ' + (r.title || 'this record')) + '"></button>' +
+        '<div class="cap">' + (it.kind === 'mine' ? badge('mine', sel === 0 ? 'Your photo · main picture' : 'Your photo') : badge('ref', 'Found online')) + '<span>Click the picture to make it bigger</span></div></div>';
+    } else if (waiting) {
+      html += '<div class="cover cover-wait"><div class="disc" aria-hidden="true"></div><div>Finding the sleeve pictures…</div></div>';
+    } else {
+      html += '<div data-drop="photo"><div class="cover cover-blank" aria-hidden="true"></div></div><p class="small muted">No pictures yet. Add a photo, or drag one here.</p>';
     }
-    const front = safeUrl(r.frontUrl), back = safeUrl(r.backUrl);
-    const srcBadge = (url, src) => url ? (src === 'photo' ? badge('mine', 'Your photo') : badge('ref', 'Picture found online')) : '';
-    const one = (side, url, label, src) => '<div class="pic ' + side + '-pic"><div class="label">' + label + '</div>' +
-      '<div data-drop="' + side + '">' + (url ? '<button type="button" class="pic-btn" data-action="enlarge" data-url="' + attr(url) + '" data-cap="' + attr(label) + '" aria-label="Make the ' + attr(label.toLowerCase()) + ' bigger"><img class="cover" src="' + attr(url) + '" alt="' + attr(label + ' of ' + (r.title || 'this record')) + '"></button>'
-        : '<div class="cover cover-blank" aria-hidden="true"></div>') + '</div>' +
-      '<div class="cap">' + (url ? srcBadge(url, src) + '<span>Click the picture to make it bigger</span>' : '<span>No picture yet</span>') + '</div>' +
-      '<div class="row">' + btn({ action: 'photo-file', data: { side }, label: url ? 'Use my own photo' : 'Add a photo', icon: 'folder', cls: 'small' }) +
-      btn({ action: 'photo-cam', data: { side }, label: 'Webcam', icon: 'camera', cls: 'small' }) +
-      (!url && side === 'front' && (r.mbid || r.discogsId || S.settings.hasDiscogs) ? btn({ action: 'find-cover', label: 'Find it online', icon: 'search', cls: 'small' }) : '') + '</div></div>';
-    const photos = r.photoUrls || [];
-    return '<div class="pics">' + one('front', front, 'Front of the sleeve', r.coverSource) + one('back', back, 'Back of the sleeve', r.backSource) + '</div>' +
-      '<div class="pic" data-drop="photo"><div class="label">Your own photos</div><p class="small muted">Photos of the label, the record, or anything you want to remember. These are yours, not pictures from the internet.</p>' +
-      (photos.length ? '<div class="gallery">' + photos.map((p, i) => '<div class="g"><button type="button" class="pic-btn" data-action="enlarge" data-url="' + attr(safeUrl(p.url)) + '" data-cap="Your photo ' + (i + 1) + '" aria-label="Make your photo ' + (i + 1) + ' bigger"><img src="' + attr(safeUrl(p.url)) + '" alt="Your photo ' + (i + 1) + '"></button>' +
-        btn({ action: 'photo-remove', data: { name: p.name }, label: 'Remove', cls: 'small quiet' }) + '</div>').join('') + '</div>' : '') +
-      '<div class="row">' + btn({ action: 'photo-file', data: { side: 'photo' }, label: 'Add a photo', icon: 'folder', cls: 'small' }) + btn({ action: 'photo-cam', data: { side: 'photo' }, label: 'Webcam', icon: 'camera', cls: 'small' }) + '</div></div>';
+    if (items.length > 1 || (items.length && waiting)) {
+      html += '<div class="thumbs" role="group" aria-label="Choose a picture">' + items.map((x, i) => '<button type="button" class="thumb" data-action="pic-select" data-i="' + i + '" aria-pressed="' + (i === sel) + '" aria-label="' + attr(x.label) + '">' +
+        '<img src="' + attr(x.url) + '" alt=""><span>' + (x.kind === 'mine' ? 'Yours' : 'Online') + '</span></button>').join('') +
+        (waiting ? '<span class="thumb wait"><span class="disc mini" aria-hidden="true"></span><span>Looking…</span></span>' : '') + '</div>';
+    }
+    if (it && it.kind === 'mine') html += '<div class="row">' + (sel > 0 ? btn({ action: 'pic-main', data: { i: it.i }, label: 'Make this the main picture', cls: 'small' }) : '') +
+      btn({ action: 'photo-remove', data: { name: it.name }, label: 'Remove this photo', icon: 'trash', cls: 'small quiet' }) + '</div>';
+    if (it && it.kind === 'online') html += '<div class="row">' + btn({ action: 'online-remove', data: { side: it.side }, label: 'Remove this picture', icon: 'trash', cls: 'small quiet' }) + '</div>';
+    html += '<div class="row">' + btn({ action: 'photo-file', data: { side: 'photo' }, label: 'Add a photo', icon: 'folder', cls: 'small' }) + btn({ action: 'photo-cam', data: { side: 'photo' }, label: 'Webcam', icon: 'camera', cls: 'small' }) +
+      (!r.frontUrl && !waiting && (r.mbid || r.discogsId || S.settings.hasDiscogs) ? btn({ action: 'find-cover', label: 'Find pictures online', icon: 'search', cls: 'small' }) : '') + '</div>' +
+      '<p class="small muted">Your own photos always come first. Pictures found online go after them and never replace them.</p>';
+    return html;
   }
   function refreshPics() { const b = document.getElementById('pics'); if (b && S.edit) b.innerHTML = picsHtml(S.edit.rec); }
 
@@ -513,12 +535,14 @@
       choices({ label: 'Do you have the picture sleeve?', action: 'draft-choice', key: 'haveCover', value: r.haveCover === true ? 'true' : r.haveCover === false ? 'false' : 'null', cols: 3,
         options: [{ v: 'true', label: 'Yes, I have it', cls: 'have' }, { v: 'false', label: 'No, I need one', cls: 'need' }, { v: 'null', label: 'Not sure' }] }) +
       (r.haveCover === true ? '<div class="label" id="sc-l">What shape is the sleeve in? (optional)</div>' +
-        choices({ label: 'Sleeve condition', action: 'draft-choice', key: 'sleeveCondition', value: r.sleeveCondition || '', options: SLEEVE_COND }) : '');
+        choices({ label: 'Sleeve condition', action: 'draft-choice', key: 'sleeveCondition', value: r.sleeveCondition || '', options: SLEEVE_COND }) : '') +
+      (r.oldSleeveCondition ? '<p class="old-word">In your old program the picture sleeve was graded <strong>' + esc(r.oldSleeveCondition) + '</strong>.</p>' : '');
   }
   function conditionHtml(r) {
     const c = condOf(r.condition);
     return choices({ label: 'Record condition', action: 'draft-choice', key: 'condition', value: r.condition || 'vgp', options: COND.map(x => ({ v: x.v, label: x.label, desc: x.desc })) }) +
-      '<p class="small muted">Standard collector grade: <strong>' + esc(c.grade) + '</strong>. The condition is used to pick the right price.</p>';
+      '<p class="small muted">Standard collector grade: <strong>' + esc(c.grade) + '</strong>. The condition is used to pick the right price.</p>' +
+      (r.oldCondition ? '<p class="old-word">In your old program this record was graded <strong>' + esc(r.oldCondition) + '</strong>.' + (OLD_SCALE[String(r.oldCondition).toLowerCase()] ? ' ' + OLD_SCALE[String(r.oldCondition).toLowerCase()] : '') + '</p>' : '');
   }
   function valuationHtml(r, o = {}) {
     const E = S.edit;
@@ -557,6 +581,7 @@
       const mine = parseMoney(r.myValue);
       html += '<div class="fields">' + field({ name: 'myValue', label: 'Your own valuation (optional)', value: r.myValue, placeholder: '$', inputmode: 'decimal', hint: 'If you type a value, it is the one counted in your total. Updating the market value never changes it.' }) +
         field({ name: 'paid', label: 'What I paid (purchase price)', value: r.paid, placeholder: 'For example: $4 at a yard sale' }) + '</div>' +
+        (r.oldValue ? '<p class="old-word">Value in your old program: <strong>' + esc(r.oldValue) + '</strong></p>' : '') +
         '<p id="counted" class="small"><strong>Counted in your total:</strong> ' + (mine ? esc(money(mine)) + ' (your own value)' : m ? esc(money(m.amount)) + ' (the market estimate)' : 'nothing yet') + '</p>' +
         (mine && m ? btn({ action: 'use-market', label: 'Use the market estimate instead of mine', cls: 'small quiet' }) : '');
     }
@@ -570,8 +595,19 @@
     const rest = f('year', 'Year', 'For example: 1956') + f('label', 'Record label', 'For example: RCA Victor') +
       f('catno', 'Catalog number', 'On the label or spine, like 47-6604') + f('country', 'Country', 'For example: US') +
       f('format', 'Format', 'For example: 7" Vinyl') + f('barcode', 'Barcode', 'Only on newer records') +
-      f('pressing', 'Pressing', 'For example: first pressing, reissue, promo copy', true);
+      f('pressing', 'Pressing', 'For example: first pressing, reissue, promo copy', true) +
+      f('chartPeak', 'Billboard peak position', 'For example: 12') + f('musicType', 'Type of music', 'For example: Christmas, Instrumental') +
+      f('chart', 'Billboard chart history', 'For example: peaked at #12; entered the Top 40 July 1958', true);
     return '<div class="fields">' + (part === 'main' ? main : part === 'rest' ? rest : main + rest) + '</div>';
+  }
+  // Billboard chart history from your old program, shown where he will see it.
+  function chartHtml(r) {
+    const n = Number(r.chartPeak);
+    if (!n && !r.chart) return '';
+    const parts = String(r.chart || '').split(/;\s*/).map(x => x.trim()).filter(Boolean).map(x => x.replace(/^./, c => c.toUpperCase()));
+    return '<section class="chart-card" aria-labelledby="chart-h"><div class="peak" aria-hidden="true"><span>#</span>' + (n || '?') + '</div><div>' +
+      '<h2 id="chart-h">' + (n ? (n === 1 ? 'A number one hit on Billboard' : 'Peaked at number ' + n + ' on Billboard') : 'Billboard chart history') + '</h2>' +
+      (parts.length ? '<ul>' + parts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div></section>';
   }
   function songsHtml(r) {
     const E = S.edit;
@@ -602,18 +638,20 @@
     view.innerHTML =
       '<div class="row no-print" style="margin-bottom:var(--s3)">' + btn({ action: 'back', label: backLabel, icon: 'back', cls: 'quiet' }) + '</div>' +
       '<div class="rec-head"><div><p class="eyebrow">' + (wish ? 'On your wish list' : 'In your collection') + '</p><h1>' + esc(r.title || 'Untitled') + '</h1><p class="by">' + esc(r.artist || '') + '</p>' +
-      '<div class="chips">' + chips + (wish ? '' : sleeveBadge(r)) + checkBadge(r) + '</div></div>' +
+      '<div class="chips">' + chartBadge(r) + (r.musicType ? '<span class="badge ref">' + esc(r.musicType) + '</span>' : '') + chips + (wish ? '' : sleeveBadge(r)) + checkBadge(r) + '</div></div>' +
       '<div class="row">' + btn({ action: 'speak', label: 'Read it to me', icon: 'speaker', id: 'speak-btn' }) + '</div></div>' +
       (r.importStatus === 'notFound' ? '<p class="check-note" style="margin-bottom:var(--s4)">This came from your imported list but wasn’t found online for sure. Check the title and artist below, then press “Find this record online”.</p>' : '') +
       (wish ? '<div class="banner"><span><strong>Found this record?</strong> Move it to your collection.</span>' + btn({ action: 'got-it', label: 'I got it! Move it to my collection', icon: 'check', cls: 'gold tall' }) + '</div>' : '') +
       '<div class="rec-grid"><aside class="rec-side" id="pics" aria-label="Pictures">' + picsHtml(r) + '</aside><div class="rec-main">' +
+      chartHtml(r) +
       (wish ? '' : card('Picture sleeve', '<div id="sleeve-body">' + sleeveHtml(r) + '</div>', { id: 'c-sleeve' }) + card('Record condition', conditionHtml(r), { id: 'c-cond' })) +
       card('Value', '<div id="value-body">' + valuationHtml(r) + '</div>', { id: 'c-value' }) +
       card('About this record', aboutFields(r) + '<div class="row">' + btn({ action: 'find-online', label: r.mbid ? 'Look it up online again' : 'Find this record online', icon: 'search' }) + '</div>' +
         '<p class="small muted">Looking it up again fills in the songs and details. Your condition, picture sleeve, value, notes and memories are kept.</p>', { id: 'c-about' }) +
       card('Songs', songsHtml(r), { id: 'c-songs' }) +
       card('My memories', memoriesHtml(r), { id: 'c-mem' }) +
-      card('Notes', field({ name: 'notes', label: 'Anything else you want to remember about this record', value: r.notes, multiline: true, rows: 8, full: true }), { id: 'c-notes' }) +
+      card('Notes', field({ name: 'notes', label: 'Anything else you want to remember about this record', value: r.notes, multiline: true, rows: 8, full: true }) +
+        (r.oldNotes ? more('Codes from your old program', '<p class="pre">' + esc(r.oldNotes) + '</p><p class="small muted">These are the short codes ORGANIZE! Your Collection used. They are kept here just in case.</p>') : ''), { id: 'c-notes' }) +
       card('Move or remove', '<div class="row">' + (wish ? btn({ action: 'got-it', label: 'Move to my collection', icon: 'check' }) : btn({ action: 'to-wish', label: 'Move to my wish list', icon: 'heart' })) +
         btn({ action: 'delete', label: 'Remove this record', icon: 'trash', cls: 'danger' }) + '</div>' +
         '<p class="small muted">' + (r.addedAt ? 'Added ' + esc(dateText(r.addedAt)) + '. ' : '') + 'A removed record can be brought back with Undo for 30 days.</p>', { id: 'c-move' }) +
@@ -675,6 +713,7 @@
     const parts = [(r.title || 'This record') + (r.artist ? ', by ' + r.artist + '.' : '.'),
       r.year ? 'Released in ' + r.year + (r.label ? ' on ' + r.label : '') + '.' : (r.label ? 'On ' + r.label + '.' : ''),
       v ? (v.source === 'mine' ? 'You valued it at ' : 'It is estimated to be worth about ') + money(v.amount) + '.' : 'It has not been valued yet.',
+      Number(r.chartPeak) === 1 ? 'It was a number one hit on the Billboard chart.' : Number(r.chartPeak) > 0 ? 'It peaked at number ' + Number(r.chartPeak) + ' on the Billboard chart.' : '',
       r.list !== 'wish' && r.haveCover === true ? 'You have the picture sleeve.' : '', r.list !== 'wish' && r.haveCover === false ? 'You still need a picture sleeve for this one.' : ''];
     if (r.tracks && r.tracks.length) { let side = null; parts.push('The songs are:'); for (const t of r.tracks) { if (t.side && t.side !== side) { side = t.side; parts.push(side + '.'); } parts.push(t.title + '.'); } }
     if (r.memories) parts.push('Your memories: ' + r.memories);
@@ -762,6 +801,7 @@
     return parts.length === 2 ? [{ artist: parts[0], title: parts[1] }, { text: t }] : [{ text: t }];
   }
   async function runSearch(allKinds) {
+    userLookup();
     const a = S.add;
     let tries = searchTries(a.q, a.method);
     a.allKinds = !!allKinds;
@@ -778,6 +818,7 @@
     } catch (e) { if (mine === ticket) setStage('error', { msg: e.message }); }
   }
   async function pickMatch(mbid) {
+    userLookup();
     const a = S.add;
     if (a.busy) return;
     a.busy = true;
@@ -811,6 +852,7 @@
     if (fromLookup) fillInBackground(); else focusField('title');
   }
   function fillInBackground() {
+    userLookup();
     const E = S.edit;
     if (!E) return;
     const r = E.rec;
@@ -819,8 +861,8 @@
     if (E.pending.cover) {
       api.fetchCover(r).then(c => {
         if (S.edit !== E || !c) return;
-        if (c.coverFront && !E.userPickedFront) { r.coverFront = c.coverFront; r.frontUrl = c.frontUrl; r.coverSource = 'auto'; }
-        if (c.coverBack && !E.userPickedBack) { r.coverBack = c.coverBack; r.backUrl = c.backUrl; r.backSource = 'auto'; }
+        if (c.coverFront) { r.coverFront = c.coverFront; r.frontUrl = c.frontUrl; }
+        if (c.coverBack) { r.coverBack = c.coverBack; r.backUrl = c.backUrl; }
         if (c.discogsId && !r.discogsId) r.discogsId = c.discogsId;
       }).catch(() => {}).finally(() => { if (S.edit === E) { E.pending.cover = false; refreshPics(); } });
     }
@@ -858,6 +900,7 @@
   // From the record page: search with what is typed, let him pick, then fill in songs and details.
   // What he chose himself (condition, picture sleeve, notes, memories, values) is always kept.
   async function findOnline() {
+    userLookup();
     const E = S.edit, r = E.rec;
     if (!r.title && !r.catno && !r.barcode) { fail('Please type the title first, then press “Find this record online” again.'); focusField('title'); return; }
     const p = modal('<h2>Looking for “' + esc(r.title || r.catno || r.barcode) + '”</h2><div id="fo-body">' + loader('Searching the music database…') + '</div>' +
@@ -896,6 +939,7 @@
 
   // ================= update values (one record, or all of them) =================
   async function updateOneValue() {
+    userLookup();
     const E = S.edit; if (!E) return;
     const r = E.rec;
     if (!r.title && !r.catno && !r.barcode) { fail('Please type the title first.'); return; }
@@ -1013,7 +1057,7 @@
       row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td class="num" data-l="Value">' + esc(amountFor(r) != null ? money(amountFor(r)) : 'Not yet valued') + '</td>';
     } else {
       head = '<th>Artist</th><th>Title</th><th>Year</th><th>Label and number</th><th>Condition</th><th>Picture sleeve</th><th class="num">Value</th>';
-      row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td data-l="Condition">' + esc(condLabel(r.condition)) + '</td>' +
+      row = r => '<td data-l="Artist">' + esc(r.artist) + '</td><td data-l="Title">' + esc(r.title) + (Number(r.chartPeak) ? ' <span class="small muted">(Billboard #' + Number(r.chartPeak) + ')</span>' : '') + '</td><td data-l="Year">' + esc(r.year) + '</td><td data-l="Label">' + lab(r) + '</td><td data-l="Condition">' + esc(condLabel(r.condition)) + '</td>' +
         '<td data-l="Picture sleeve">' + (r.haveCover === true ? 'Have it' : r.haveCover === false ? 'Needed' : 'Not marked') + '</td><td class="num" data-l="Value">' + esc(amountFor(r) != null ? money(amountFor(r)) + (valueInfo(r).source === 'mine' ? '' : ' (est.)') : 'Not yet valued') + '</td>';
       foot = '<tfoot><tr><td colspan="6">Total of ' + plural(valued.length, 'valued record') + ' (' + (rs.length - valued.length).toLocaleString() + ' not yet valued)</td><td class="num">' + esc(money(total) || '$0') + '</td></tr></tfoot>';
     }
@@ -1026,11 +1070,11 @@
   function csv() {
     const cell = v => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const head = ['Artist', 'Title', 'Year', 'Label', 'Catalog number', 'Barcode', 'Country', 'Format', 'Pressing', 'List', 'Condition', 'Have picture sleeve', 'Sleeve condition',
-      'Value counted (USD)', 'Value source', 'My own value', 'Discogs estimate', 'Value checked', 'What I paid', 'Where I got it', 'Who from', 'Memories', 'Notes', 'Added'];
+      'Value counted (USD)', 'Value source', 'My own value', 'Discogs estimate', 'Value checked', 'What I paid', 'Billboard peak', 'Billboard chart history', 'Type of music', 'Where I got it', 'Who from', 'Memories', 'Notes', 'Added'];
     const rows = S.records.map(r => { const v = valueInfo(r), m = market(r); return [r.artist, r.title, r.year, r.label, r.catno, r.barcode, r.country, r.format, r.pressing,
       r.list === 'wish' ? 'Wish list' : 'My collection', condLabel(r.condition), r.haveCover === true ? 'Yes' : r.haveCover === false ? 'No' : '',
       r.sleeveCondition ? condLabel(r.sleeveCondition) : '', v ? v.amount : '', v ? (v.source === 'mine' ? 'My value' : 'Discogs') : 'Not yet valued', parseMoney(r.myValue) || '', m ? m.amount : '',
-      r.prices && r.prices.checkedAt ? dateText(r.prices.checkedAt) : '', r.paid, r.memWhere, r.memWho, r.memories, r.notes, dateText(r.addedAt)]; });
+      r.prices && r.prices.checkedAt ? dateText(r.prices.checkedAt) : '', r.paid, r.chartPeak, r.chart, r.musicType, r.memWhere, r.memWho, r.memories, r.notes, dateText(r.addedAt)]; });
     return [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
   }
 
@@ -1057,10 +1101,7 @@
     const I = S.imp;
     const head = '<div class="page-head"><div><h1>Import Records</h1><p class="sub">Already have your records in a spreadsheet? Bring them all in at once, and each one is looked up for its songs, sleeve pictures and value.</p></div></div>';
     if (I.stage === 'map') { view.innerHTML = head + importMapHtml(); return; }
-    if (I.stage === 'run' || I.stage === 'done' || I.stage === 'stopped') { view.innerHTML = head + '<section class="panel wide-panel" id="imp-run" aria-live="polite"></section>'; updateRun(); return; }
-    const pending = pendingIds().length;
-    view.innerHTML = head +
-      (pending ? '<section class="panel"><h2>' + plural(pending, 'imported record') + ' still need looking up</h2><p>Pick up where you left off.</p><div class="row">' + btn({ action: 'imp-continue', label: 'Continue looking them up', icon: 'refresh', cls: 'gold tall' }) + '</div></section>' : '') +
+    view.innerHTML = head + '<div class="banner bg-banner" hidden></div>' +
       '<div class="add-wrap"><section class="add-left"><div class="step"><div class="step-num" aria-hidden="true">1</div><h2>Choose the file</h2></div>' +
       '<div class="drop" data-drop="csv"><div class="sheet-art bob" aria-hidden="true"></div><div class="drop-title">Drag the list file here</div><div class="muted">or</div>' +
       btn({ action: 'imp-choose', label: 'Choose the file on my computer', icon: 'folder', cls: 'primary tall' }) + '</div></section>' +
@@ -1089,29 +1130,11 @@
       choices({ label: 'Put them in', action: 'imp-list', value: I.list, cols: 2, options: [{ v: 'collection', label: 'My collection' }, { v: 'wish', label: 'My wish list' }] }) +
       '<label class="check"><input type="checkbox" id="imp-values"' + (I.values && S.settings.hasDiscogs ? ' checked' : '') + (S.settings.hasDiscogs ? '' : ' disabled') + '> Look up the value of each record too' + (S.settings.hasDiscogs ? '' : ' <span class="muted">(add your Discogs key in Settings first)</span>') + '</label>' +
       '<label class="check"><input type="checkbox" id="imp-dupes"' + (I.skipDupes ? ' checked' : '') + '> Skip records that are already on the shelf</label>' +
-      '<label class="check"><input type="checkbox" id="imp-now"' + (I.lookupNow ? ' checked' : '') + '> Start looking them up online straight away (songs and sleeve pictures)</label>' +
-      '<p class="muted">' + (I.lookupNow ? 'Looking up ' + plural(recs.length, 'record') + ' takes ' + minutes(recs.length * perRec / 60) + '. You can keep using the app, or press Stop and carry on another day.'
-        : 'They will all be on the shelf at once. Press “Continue looking up” whenever you like, and it carries on from where it stopped.') + ' Every record is saved straight away.</p>' +
-      '<div class="row">' + btn({ action: 'imp-start', label: 'Import ' + plural(recs.length, 'record') + (I.lookupNow ? ' and look them up' : ''), icon: 'check', cls: 'gold tall', disabled: !recs.length }) +
+      '<label class="check"><input type="checkbox" id="imp-now"' + (I.lookupNow ? ' checked' : '') + '> Look them up online in the background, one at a time (songs and sleeve pictures)</label>' +
+      '<p class="muted">All the records are on the shelf straight away. ' + (I.lookupNow ? 'Looking up ' + plural(recs.length, 'record') + ' takes ' + minutes(recs.length * perRec / 60) + ' in all. It carries on quietly while the program is open, waits whenever you are looking something up yourself, and picks up where it left off the next time.'
+        : 'You can look them up later with “Look them up now”.') + '</p>' +
+      '<div class="row">' + btn({ action: 'imp-start', label: 'Import ' + plural(recs.length, 'record'), icon: 'check', cls: 'gold tall', disabled: !recs.length }) +
       btn({ action: 'imp-reset', label: 'Choose a different file', cls: 'tall' }) + '</div></section>';
-  }
-  function updateRun() {
-    const box = document.getElementById('imp-run'), R = S.imp.run;
-    if (!box || !R) return;
-    const done = R.i, total = R.ids.length, pct = total ? Math.round(done / total * 100) : 100;
-    const per = done ? (Date.now() - R.started) / done / 60000 : 0;
-    const finished = S.imp.stage !== 'run';
-    box.innerHTML = '<h2>' + (finished ? (S.imp.stage === 'done' ? 'All done!' : 'Stopped') : 'Looking up your records…') + '</h2>' +
-      '<div class="bar" role="progressbar" aria-label="Records looked up" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><div style="width:' + pct + '%"></div></div>' +
-      '<div class="run-line"><strong>' + done.toLocaleString() + ' of ' + total.toLocaleString() + '</strong>' + (!finished && per ? ' · ' + esc(minutes(per * (total - done))) + ' left' : '') + '</div>' +
-      (!finished && R.current ? '<div class="run-now"><span class="disc mini" aria-hidden="true"></span>Now: ' + esc(R.current) + '</div>' : '') +
-      '<div class="stats"><div class="stat"><div class="n">' + R.found.toLocaleString() + '</div><div class="l">found online</div></div><div class="stat"><div class="n">' + R.notFound.toLocaleString() + '</div><div class="l">to check yourself</div></div>' +
-      (R.skipped ? '<div class="stat"><div class="n">' + R.skipped.toLocaleString() + '</div><div class="l">already on the shelf (skipped)</div></div>' : '') + '</div>' +
-      (R.error ? '<p class="check-note">' + esc(R.error) + '</p>' : '') +
-      (R.recent.length ? '<ul class="recent">' + R.recent.map(x => '<li>' + (x.ok ? badge('have', 'Found') : badge('need', 'Check')) + ' ' + esc(x.label) + '</li>').join('') + '</ul>' : '') +
-      '<div class="row">' + (finished ? btn({ action: 'imp-see', label: 'See my records', cls: 'gold tall' }) + (R.notFound ? btn({ action: 'imp-see-check', label: 'Show the ' + R.notFound + ' to check', cls: 'tall' }) : '') +
-        (pendingIds().length ? btn({ action: 'imp-continue', label: 'Continue looking up', icon: 'refresh', cls: 'tall' }) : '') : btn({ action: 'imp-stop', label: 'Stop for now', cls: 'tall' })) + '</div>' +
-      (!finished ? '<p class="muted">Records that can’t be matched for sure are saved with what was in your list and marked “Check this one”, so nothing is lost.</p>' : '');
   }
   async function startImport() {
     const I = S.imp;
@@ -1124,70 +1147,114 @@
     try {
       const saved = await api.addMany(recs);
       const d = await api.load(); S.records = d.records || S.records;
-      if (!I.lookupNow) {
-        notify('Imported ' + plural(saved.length, 'record') + (skipped ? ' (' + skipped + ' were already on the shelf)' : '') + '.', { key: 'imp', sticky: true });
-        S.imp = freshImp(); go(I.list === 'wish' ? 'wish' : 'collection'); return;
-      }
-      toast('Imported ' + plural(saved.length, 'record') + '. Now looking them up…');
-      runLookups(saved.map(r => r.id), skipped);
+      notify('Imported ' + plural(saved.length, 'record') + (skipped ? ' (' + skipped.toLocaleString() + ' were already on the shelf)' : '') + '.' +
+        (I.lookupNow ? ' They are being looked up online in the background, one at a time. You can keep using the program, or close it and it carries on next time.' : ''), { key: 'imp', sticky: true });
+      const list = I.list, now = I.lookupNow;
+      S.imp = freshImp();
+      if (now) startBackground(true);
+      go(list === 'wish' ? 'wish' : 'collection');
     } catch (e) { fail('The import didn’t work: ' + e.message); }
   }
-  async function runLookups(ids, skipped) {
-    if (S.imp.run && S.imp.stage === 'run') return;
-    const R = S.imp.run = { ids, i: 0, found: 0, notFound: 0, skipped: skipped || 0, stop: false, started: Date.now(), recent: [], current: '', error: '' };
-    S.imp.stage = 'run';
-    if (S.view === 'import') renderImport(); else go('import');
-    for (; R.i < R.ids.length; R.i++) {
-      if (R.stop) break;
-      const rec = byId(R.ids[R.i]);
-      if (!rec || rec.importStatus !== 'pending') continue;
-      R.current = [rec.artist, rec.title].filter(Boolean).join(' – ');
-      updateRun();
-      try {
-        const ok = await lookupImported(rec, S.imp.values && S.settings.hasDiscogs);
-        ok ? R.found++ : R.notFound++;
-        R.recent.unshift({ label: R.current, ok }); R.recent.length = Math.min(R.recent.length, 8);
-      } catch (e) { R.error = e.message + ' The rest are saved and can be looked up later.'; break; }
-      updateRun();
-    }
-    S.imp.stage = R.i >= R.ids.length ? 'done' : 'stopped';
-    R.current = '';
-    updateRun();
-    notify(S.imp.stage === 'done' ? 'Finished looking up your imported records.' : 'Stopped looking up. You can continue any time.', { key: 'imp', sticky: true });
-    if (['collection', 'wish', 'missing'].includes(S.view)) renderBrowse();
-    updateNav();
+
+  // ---------- looking records up in the background, one at a time ----------
+  // It gives way whenever he is adding a record or looking something up himself, and never stops for good
+  // on an error: it waits (longer each time) and tries again, so nothing is lost and nothing piles up.
+  const BG = { running: false, paused: false, manual: false, found: 0, notFound: 0, current: '', tries: new Map(), skip: new Set(), fails: 0, waitUntil: 0, lastUser: 0, error: '' };
+  const sleep = ms => new Promise(res => setTimeout(res, ms));
+  const bgAllowed = () => !BG.paused && (S.settings.autoLookup !== false || BG.manual);
+  const userLookup = () => { BG.lastUser = Date.now(); };
+  const bgNext = () => S.records.find(r => r.importStatus === 'pending' && !BG.skip.has(r.id) && !(S.edit && S.edit.rec.id === r.id));
+  function startBackground(manual) {
+    BG.paused = false;
+    if (manual) BG.manual = true;
+    BG.waitUntil = 0; BG.fails = 0; BG.skip.clear(); BG.tries.clear();
+    bgStatus();
+    bgLoop();
   }
+  async function bgLoop() {
+    if (BG.running) return;
+    BG.running = true;
+    try {
+      while (bgAllowed()) {
+        // give way to him first
+        while (bgAllowed() && (S.view === 'add' || Date.now() - BG.lastUser < 8000 || (S.valJob && !S.valJob.done) || Date.now() < BG.waitUntil)) { bgStatus(); await sleep(1500); }
+        if (!bgAllowed()) break;
+        const rec = bgNext();
+        if (!rec) break;
+        BG.current = [rec.artist, rec.title].filter(Boolean).join(' – ');
+        bgStatus();
+        try {
+          const ok = await lookupImported(rec, !!S.settings.hasDiscogs && S.settings.autoValues !== false);
+          ok ? BG.found++ : BG.notFound++;
+          BG.fails = 0; BG.error = '';
+        } catch (e) {
+          BG.fails++; BG.error = e.message;
+          const t = (BG.tries.get(rec.id) || 0) + 1;
+          BG.tries.set(rec.id, t);
+          if (t >= 3) BG.skip.add(rec.id); // tried three times: leave it until the program is opened again
+          BG.waitUntil = Date.now() + Math.min(10 * 60000, 20000 * Math.pow(2, BG.fails - 1));
+        }
+        BG.current = '';
+        bgStatus();
+        await sleep(1200);
+      }
+    } finally {
+      BG.running = false;
+      if (!bgNext()) BG.manual = false;
+      bgStatus();
+    }
+  }
+  function bgBannerHtml() {
+    const left = S.records.filter(r => r.importStatus === 'pending').length;
+    if (!left) return '';
+    const waiting = BG.running && Date.now() < BG.waitUntil;
+    let text, button;
+    if (BG.running && !BG.paused) {
+      text = waiting ? 'The music database couldn’t be reached just now, so the look-ups will try again at ' + new Date(BG.waitUntil).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '. ' + plural(left, 'record') + ' left.'
+        : '<strong>Looking up records in the background, one at a time:</strong> ' + plural(left, 'record') + ' left.' + (BG.current ? ' Now: ' + esc(BG.current) : (S.view === 'add' || Date.now() - BG.lastUser < 8000 ? ' (waiting while you look something up)' : ''));
+      button = btn({ action: 'bg-pause', label: 'Pause', cls: 'small' });
+    } else {
+      text = '<strong>' + plural(left, 'record') + '</strong> ' + (left === 1 ? 'hasn’t' : 'haven’t') + ' been looked up online yet.' + (BG.paused ? ' Looking up is paused.' : '');
+      button = btn({ action: 'bg-start', label: 'Look them up now', icon: 'refresh', cls: 'gold small' });
+    }
+    return '<span class="disc mini' + (BG.running && !waiting ? '' : ' still') + '" aria-hidden="true"></span><span class="grow">' + text + '</span>' + button;
+  }
+  function bgStatus() {
+    document.querySelectorAll('.bg-banner').forEach(el => { const h = bgBannerHtml(); el.hidden = !h; if (el.innerHTML !== h) el.innerHTML = h; });
+  }
+
+  // One record: find it online, then fill in what's missing. What he typed or chose himself (condition, picture sleeve,
+  // notes, memories, values, his photos) is never replaced. Online pictures only fill empty spaces.
   async function lookupImported(rec, withValues) {
     const r = { ...rec }, tries = [];
     if (r.barcode && r.barcode.length >= 8) tries.push({ barcode: r.barcode });
     if (r.catno) tries.push({ catno: r.catno });
     if (r.title && r.artist) tries.push({ artist: r.artist, title: r.title });
     if (r.title) tries.push({ text: [r.artist, r.title].filter(Boolean).join(' ') });
+    const upd = {};
     let best = null;
     for (const t of tries) { const cands = (await api.search(t)).filter(c => !c.otherType); best = CI.pickBest(r, cands); if (best) break; }
     if (best) {
       const d = await api.details(best.match.mbid);
-      for (const k of ['year', 'label', 'catno', 'barcode', 'country', 'format']) if (!r[k] && d[k]) r[k] = d[k];
-      if (!r.title) r.title = d.title;
-      if (!r.artist) r.artist = d.artist;
-      r.mbid = d.mbid; r.rgid = d.rgid;
-      if (d.tracks && d.tracks.length) r.tracks = d.tracks;
-      if (d.credits && d.credits.length) r.credits = d.credits;
-      r.discogsId = r.discogsId || d.discogsId || '';
+      for (const k of ['year', 'label', 'catno', 'barcode', 'country', 'format', 'title', 'artist']) if (!r[k] && d[k]) upd[k] = d[k];
+      upd.mbid = d.mbid; upd.rgid = d.rgid;
+      if (d.tracks && d.tracks.length && !(r.tracks && r.tracks.length)) upd.tracks = d.tracks;
+      if (d.credits && d.credits.length && !(r.credits && r.credits.length)) upd.credits = d.credits;
+      if (!r.discogsId && d.discogsId) upd.discogsId = d.discogsId;
     }
     // Not matched by name? Only trust Discogs if the list gave something exact, so a record never gets someone else's picture or price.
-    const exact = !!(best || r.discogsId || r.catno || r.barcode);
-    if (best || (exact && S.settings.hasDiscogs)) {
-      const c = await api.fetchCover(r).catch(() => null);
-      if (c && c.coverFront) { r.coverFront = c.coverFront; r.coverSource = 'auto'; }
-      if (c && c.coverBack) { r.coverBack = c.coverBack; r.backSource = 'auto'; }
-      if (c && c.discogsId && !r.discogsId) r.discogsId = c.discogsId;
+    const look = { ...r, ...upd };
+    const exact = !!(best || look.discogsId || look.catno || look.barcode);
+    if ((best || (exact && S.settings.hasDiscogs)) && (!r.coverFront || !r.coverBack)) {
+      const c = await api.fetchCover(look).catch(() => null);
+      if (c && c.coverFront && !r.coverFront) upd.coverFront = c.coverFront;
+      if (c && c.coverBack && !r.coverBack) upd.coverBack = c.coverBack;
+      if (c && c.discogsId && !look.discogsId) upd.discogsId = c.discogsId;
     }
-    if (withValues && exact) {
-      try { Object.assign(r, mergePrices(r, await api.prices(r))); } catch (e) { if (/key|internet/i.test(e.message)) throw e; }
-    }
-    r.importStatus = best ? '' : 'notFound';
-    await saveRec(r);
+    if (withValues && exact) Object.assign(upd, mergePrices(look, await api.prices({ ...look, ...upd })));
+    upd.importStatus = best ? '' : 'notFound';
+    const cur = byId(rec.id) || rec; // the latest copy, in case it changed meanwhile
+    await saveRec({ ...cur, ...upd });
     return !!best;
   }
 
@@ -1200,9 +1267,16 @@
       choices({ label: 'Text size', action: 'text-size', value: s.textSize || 1, cols: 3, options: [{ v: 1, label: 'Standard' }, { v: 2, label: 'Large' }, { v: 3, label: 'Extra large' }] }) +
       '<p class="muted small">You can also hold Ctrl and press + or − to zoom the whole window.</p></section>' +
 
-      '<section class="panel"><h2>What kind of records does he collect?</h2><p>Searches show this kind first, and values are looked up for this kind.</p>' +
+      '<section class="panel"><h2>What kind of records do you collect?</h2><p>Searches show this kind first, and values are looked up for this kind.</p>' +
       choices({ label: 'Kind of record', action: 'record-type', value: s.recordType || 'vinyl', cols: 2, options: RECORD_TYPES.map(([v, label]) => ({ v, label })) }) + '</section>' +
 
+      '<section class="panel" id="lookups"><h2>Looking records up online</h2>' +
+      '<p>Records brought in from a list are looked up one at a time in the background, for their songs and sleeve pictures. It waits whenever you are looking something up yourself, and carries on where it left off the next time the program opens. Your own photos, values and notes are never replaced.</p>' +
+      '<div class="label">Look up imported records automatically</div>' +
+      choices({ label: 'Look up imported records automatically', action: 'auto-lookup', value: s.autoLookup === false ? 'off' : 'on', cols: 2, options: [{ v: 'on', label: 'Yes, in the background' }, { v: 'off', label: 'No, only when I ask' }] }) +
+      '<div class="label">Also check each record’s value on Discogs</div>' +
+      choices({ label: 'Also check values', action: 'auto-values', value: s.autoValues === false ? 'off' : 'on', cols: 2, options: [{ v: 'on', label: 'Yes' + (s.hasDiscogs ? '' : ' (needs the Discogs key)') }, { v: 'off', label: 'No' }] }) +
+      '<div class="banner bg-banner" hidden></div></section>' +
       '<section class="panel" id="backup"><h2>Automatic backup</h2>' +
       '<p>Once a day the whole collection, with its pictures, is saved as a single backup file (a .zip). Choose a folder on <strong>this computer</strong>, so a copy is safe even if the USB stick is lost.</p>' +
       '<div>' + status(!!s.backupDir, 'Turned on', 'Not set up yet') + '</div>' +
@@ -1297,22 +1371,37 @@
     'enlarge': el => viewer(el.dataset.url, el.dataset.cap),
     'photo-file': el => choosePhoto(el.dataset.side),
     'photo-cam': el => webcam(el.dataset.side),
+    'pic-select': el => { if (!S.edit) return; S.edit.picSel = Number(el.dataset.i); refreshPics(); const b = document.querySelector('#pics .thumb[aria-pressed="true"]'); if (b) b.focus(); },
+    'pic-main': el => {
+      const E = S.edit; if (!E) return;
+      const i = Number(el.dataset.i), r = E.rec;
+      const [n] = r.photos.splice(i, 1); r.photos.unshift(n);
+      const [u] = r.photoUrls.splice(i, 1); r.photoUrls.unshift(u);
+      E.picSel = 0; markDirty(); refreshPics(); toast('That is now the main picture. Press Save to keep it.');
+    },
+    'online-remove': async el => {
+      const E = S.edit; if (!E) return;
+      if (!(await confirmBox('Remove this picture that was found online? Your own photos are not touched.', 'Yes, remove it', 'No, keep it', { danger: true, safeFirst: true }))) return;
+      if (el.dataset.side === 'back') { E.rec.coverBack = ''; E.rec.backUrl = ''; } else { E.rec.coverFront = ''; E.rec.frontUrl = ''; }
+      E.picSel = 0; markDirty(); refreshPics();
+    },
     'photo-remove': async el => {
       const E = S.edit; if (!E) return;
       if (!(await confirmBox('Remove this photo from the record?', 'Yes, remove it', 'No, keep it', { danger: true, safeFirst: true }))) return;
       E.rec.photos = (E.rec.photos || []).filter(n => n !== el.dataset.name);
       E.rec.photoUrls = (E.rec.photoUrls || []).filter(p => p.name !== el.dataset.name);
-      markDirty(); refreshPics();
+      E.picSel = 0; markDirty(); refreshPics();
     },
     'find-cover': async el => {
       const E = S.edit; if (!E) return;
+      userLookup();
       el.disabled = true; el.querySelector('span').textContent = 'Looking…';
       try {
         const c = await api.fetchCover(E.rec);
         if (S.edit !== E) return;
         if (c && (c.coverFront || c.coverBack)) {
-          if (c.coverFront) { E.rec.coverFront = c.coverFront; E.rec.frontUrl = c.frontUrl; E.rec.coverSource = 'auto'; }
-          if (c.coverBack && !E.rec.coverBack) { E.rec.coverBack = c.coverBack; E.rec.backUrl = c.backUrl; E.rec.backSource = 'auto'; }
+          if (c.coverFront) { E.rec.coverFront = c.coverFront; E.rec.frontUrl = c.frontUrl; }
+          if (c.coverBack && !E.rec.coverBack) { E.rec.coverBack = c.coverBack; E.rec.backUrl = c.backUrl; }
           markDirty(); toast('Picture found. Press Save to keep it.');
         } else notify('No picture could be found online. You can add your own photo.', { key: 'cover' });
       } catch (e) { fail(e.message); }
@@ -1411,10 +1500,10 @@
     'imp-reset': () => { S.imp = freshImp(); renderImport(); },
     'imp-list': el => { S.imp.list = el.dataset.v; el.parentElement.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(b === el))); },
     'imp-start': () => startImport(),
-    'imp-stop': () => { if (S.imp.run) S.imp.run.stop = true; toast('Stopping after this record…'); },
-    'imp-continue': () => { const ids = pendingIds(); if (!ids.length) { toast('Nothing left to look up.'); return; } S.imp.run = null; runLookups(ids, 0); },
-    'imp-see': () => go(S.imp.list === 'wish' ? 'wish' : 'collection'),
-    'imp-see-check': () => { S.br.collection = { ...freshBr(), filter: 'check' }; go('collection'); },
+    'bg-start': () => { if (!S.records.some(r => r.importStatus === 'pending')) { toast('Nothing left to look up.'); return; } startBackground(true); toast('Looking them up, one at a time'); },
+    'bg-pause': () => { BG.paused = true; BG.manual = false; bgStatus(); toast('Paused. Press “Look them up now” to carry on.'); },
+    'auto-lookup': async el => { await saveSetting({ autoLookup: el.dataset.v === 'on' }); if (el.dataset.v === 'on') startBackground(false); else { BG.manual = false; bgStatus(); } renderSettings(); },
+    'auto-values': async el => { await saveSetting({ autoValues: el.dataset.v === 'on' }); renderSettings(); },
     // settings
     'text-size': el => setTextSize(Number(el.dataset.v)),
     'record-type': async el => { await saveSetting({ recordType: el.dataset.v }); toast('Searching for ' + typeInfo(el.dataset.v)[1].toLowerCase()); renderSettings(); },

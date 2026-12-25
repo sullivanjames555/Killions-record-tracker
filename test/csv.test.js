@@ -86,4 +86,38 @@ t('spots duplicates whatever the spelling', () => {
   assert.strictEqual(C.dupKey({ artist: 'The Beatles', title: 'Abbey Road' }), C.dupKey({ artist: 'Beatles', title: 'ABBEY ROAD' }));
 });
 
+t('reads the old program lines in the notes into proper fields', () => {
+  const note = 'FROM THE JANE POWELL FILM "ENCHANTED ISLAND"\nType: Christmas\nRecord condition: Fair\nLabel condition code: L\nPicture sleeve condition: Good\nOld value: record $8.00 + picture sleeve $15.00\nBillboard: peaked at #1 (2 weeks at #1); entered the Top 40 July 7, 1958, 9 weeks';
+  const r = { title: 'X', notes: note, condition: 'vgp', haveCover: null };
+  assert.strictEqual(C.applyOldNotes(r), true);
+  assert.strictEqual(r.condition, 'g');
+  assert.strictEqual(r.oldCondition, 'Fair');
+  assert.strictEqual(r.sleeveCondition, 'vg');
+  assert.strictEqual(r.haveCover, true);
+  assert.strictEqual(r.chartPeak, '1');
+  assert.ok(r.chart.startsWith('peaked at #1 (2 weeks at #1)'));
+  assert.strictEqual(r.musicType, 'Christmas');
+  assert.strictEqual(r.oldValue, 'record $8.00 + picture sleeve $15.00');
+  assert.strictEqual(r.notes, 'FROM THE JANE POWELL FILM "ENCHANTED ISLAND"');
+  assert.strictEqual(r.oldNotes, 'Label condition code: L');
+  // only once: typing the same words later doesn't change anything
+  r.notes += '\nRecord condition: Excellent';
+  assert.strictEqual(C.applyOldNotes(r), false);
+  assert.strictEqual(r.condition, 'g');
+});
+t('the old grades line up: Excellent = VG+, Good = VG, Fair = Worn; a "need one" sleeve stays needed', () => {
+  const one = n => { const r = { notes: n, haveCover: false }; C.applyOldNotes(r); return r; };
+  assert.strictEqual(one('Record condition: Excellent').condition, 'vgp');
+  assert.strictEqual(one('Record condition: Good').condition, 'vg');
+  assert.strictEqual(one('Picture sleeve condition: Good').haveCover, false);
+  assert.strictEqual(one('Picture sleeve condition: B').sleeveCondition, undefined);
+});
+t('imported rows get the same treatment', () => {
+  const rows = [['Artist', 'Title', 'Condition', 'Notes'], ['Bobby Darin', 'Splish Splash', 'VG', 'Record condition: Good\nBillboard: peaked at #3; entered the Top 40 June 30, 1958']];
+  const d = C.detectColumns(rows);
+  const r = C.rowToRecord(rows[1], d.map, {});
+  assert.strictEqual(r.chartPeak, '3');
+  assert.strictEqual(r.notes, '');
+});
+
 console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));

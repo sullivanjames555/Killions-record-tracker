@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeZip, readZip } = require('./zip');
+const CsvImport = require('../renderer/csvimport');
 const ZIP_NAME = /^Killion's Record Shelf backup \d{4}-\d{2}-\d{2}( \d{4})?\.zip$/;
 
 const EMPTY = { version: 1, records: [], trash: [], settings: { textSize: 1, claudeModel: 'claude-sonnet-5-5', recordType: 'vinyl', layout: 'grid', sort: 'recent', preview: false }, secrets: {} };
@@ -283,14 +284,28 @@ class Store {
 
 const STR = ['id', 'list', 'title', 'artist', 'year', 'label', 'catno', 'barcode', 'country', 'format', 'mbid', 'rgid',
   'discogsId', 'coverFront', 'coverBack', 'userPhoto', 'coverSource', 'condition', 'sleeveCondition', 'notes', 'paid', 'myValue',
-  'importStatus', 'addedAt', 'memWhere', 'memWho', 'memories', 'pressing', 'valueTriedAt', 'valueTriedNote', 'backSource'];
+  'importStatus', 'addedAt', 'memWhere', 'memWho', 'memories', 'pressing', 'valueTriedAt', 'valueTriedNote', 'backSource',
+  'chart', 'chartPeak', 'musicType', 'oldCondition', 'oldSleeveCondition', 'oldValue', 'oldNotes', 'notesParsed'];
 
 // Every picture file a record uses: reference artwork, its back, and the owner's own photos.
 function pictureFiles(r) {
   return [r.coverFront, r.coverBack, r.userPhoto].concat(Array.isArray(r.photos) ? r.photos : []).filter(Boolean);
 }
 
-function sanitizeRecord(r) {
+// His own photos always come first; pictures found online are kept separately (coverFront / coverBack)
+// and are never allowed to replace his. Older versions stored his photo in coverFront: move it across.
+function movePhotos(r) {
+  const photos = Array.isArray(r.photos) ? r.photos.slice() : [];
+  if (r.coverSource === 'photo' && r.coverFront) { if (!photos.includes(r.coverFront)) photos.unshift(r.coverFront); r.coverFront = ''; r.coverSource = ''; }
+  if (r.backSource === 'photo' && r.coverBack) { if (!photos.includes(r.coverBack)) photos.push(r.coverBack); r.coverBack = ''; r.backSource = ''; }
+  if (r.userPhoto) { if (!photos.includes(r.userPhoto)) photos.unshift(r.userPhoto); r.userPhoto = ''; }
+  r.photos = photos;
+}
+
+function sanitizeRecord(input) {
+  const r = { ...input };
+  movePhotos(r);
+  CsvImport.applyOldNotes(r); // "Record condition: Excellent", "Billboard: peaked at #12" ... become fields (once)
   const out = {};
   for (const k of STR) if (r[k] !== undefined && r[k] !== null) out[k] = String(r[k]).slice(0, 4000);
   out.id = out.id || crypto.randomBytes(8).toString('hex');

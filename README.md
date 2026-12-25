@@ -12,7 +12,9 @@ Version 2 is designed for an 80-year-old collector: large Atkinson Hyperlegible 
 - **Missing Sleeves** and **Wish List** pages, each printable as a checklist.
 - **Safety**: removing a record can be undone for 30 days; a copy of the record list is kept inside the program each day (two weeks); and an **automatic daily backup file (.zip)** with all pictures goes to a folder you choose on the computer. Restoring always keeps a safety copy first. Problems stay on screen until closed.
 - **Only his kind of record**: in Settings choose 7-inch singles (45s), 12-inch LPs, 12-inch singles, 10-inch, 78s, any vinyl, or anything.
-- **Import Records** from a CSV (Excel, Google Sheets, Discogs export), each looked up automatically. **Read it to me** reads a record aloud.
+- **Import Records** from a CSV (Excel, Google Sheets, Discogs export). Imported records are looked up online in the background, one at a time; it waits while he looks something up himself, retries after a pause if a site is busy, and carries on next time the program opens (Settings → *Looking records up online* turns it off).
+- **Pictures**: his own photos always come first; pictures found online go behind them and never replace them.
+- **From the old program**: Billboard peak and chart history (shown on cards and the record page, with filters for chart hits, Top 10 and number ones), his old Excellent/Good/Fair grades, picture sleeve condition, type of music and old values are read out of the imported notes into their own fields. **Read it to me** reads a record aloud.
 - Everything is saved on the computer, so it works offline. The internet is only used for look-ups.
 
 ---
@@ -32,7 +34,7 @@ To publish a release: on GitHub open **Releases → Draft a new release**, type 
 2. Unzip this folder somewhere, for example `Documents\record-shelf`.
 3. Double-click **`Build-Installer.bat`**.
    The first run downloads the building blocks (a few minutes), runs the self-tests, then builds the installer.
-4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.0.2.exe`**.
+4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.1.0.exe`**.
 
 That one installer works on Windows 8, 8.1, 10 and 11, in both 32-bit and 64-bit versions.
 
@@ -40,7 +42,7 @@ To try the program without installing it, double-click **`Try-Without-Installing
 
 ## 2. Install it on the record collector's computer
 
-Copy `Killions-Record-Shelf-Setup-2.0.2.exe` over (on a USB stick, for example) and double-click it.
+Copy `Killions-Record-Shelf-Setup-2.1.0.exe` over (on a USB stick, for example) and double-click it.
 It installs without asking any questions, puts **Killion's Record Shelf** on the desktop and in the Start menu, and opens it.
 
 **"Windows protected your PC"**: Windows shows this for any program that isn't code-signed. Click **More info** and then **Run anyway**.
@@ -117,12 +119,21 @@ Record details come from MusicBrainz (CC0) and pictures from the Cover Art Archi
 
 ## Giving it to someone, or moving it to another computer
 
-**The portable version is the easiest.** `Killions-Record-Shelf-Portable-x.x.x.exe` needs no installing, and keeps everything (records, sleeve pictures, settings and the Discogs key) in a folder called *Killion's Record Shelf Data*, right next to the program.
+**The portable version is the easiest.** `Killions-Record-Shelf-Portable.exe` needs no installing, and keeps everything (records, sleeve pictures, settings and the Discogs key) in a folder called *Killion's Record Shelf Data*, right next to the program.
 
 1. Make a folder, for example on a USB stick, and put the portable exe in it.
 2. Run it on your own computer and set it up: in **Settings** choose the kind of records (e.g. 7-inch singles), the text size and the Discogs key, then use **Import Records**. Also turn on the **Automatic backup** to a folder on his computer once it is there.
 3. Close it and copy the **whole folder** (the exe and the *Data* folder) to the other computer, for example into Documents.
 4. On that computer, right-click the exe and choose **Send to › Desktop (create shortcut)**.
+
+**Upgrading the portable version to a new release:**
+
+1. Close Killion's Record Shelf.
+2. Download `Killions-Record-Shelf-Portable.exe` from the newest release.
+3. Put it in the same folder as the old one, replacing it (choose *Replace the file*). Leave the *Killion's Record Shelf Data* folder alone: that is where everything is kept.
+4. Open it as usual. The desktop shortcut keeps working, because the file name never changes.
+
+Records, pictures, settings and the Discogs key all carry over, and newer versions update the saved records by themselves. For peace of mind, press **Settings → Back up now** before upgrading. (Releases before 2.1 put the version number in the file name, such as `…-Portable-2.0.2.exe`. When upgrading from one of those, delete the old exe and make a new desktop shortcut once.)
 
 The portable version takes a few extra seconds to open, because it unpacks itself each time.
 
