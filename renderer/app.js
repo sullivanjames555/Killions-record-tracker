@@ -24,11 +24,11 @@
 
   const S = {
     records: [], settings: {}, version: '',
-    view: 'records', selId: null, filter: 'all', sort: 'recent', q: '', side: 'front',
+    view: 'records', selId: null, filter: 'all', sort: 'recent', q: '', side: 'front', limit: 150,
     add: freshAdd(), pickTarget: null, imp: freshImp()
   };
   function freshImp() {
-    return { stage: 'pick', fileName: '', rows: [], hasHeader: true, map: {}, list: 'collection', values: true, skipDupes: true, run: null };
+    return { stage: 'pick', fileName: '', rows: [], hasHeader: true, map: {}, list: 'collection', values: true, skipDupes: true, lookupNow: true, run: null };
   }
   function freshAdd() {
     return { stage: 'start', photo: null, back: null, matches: [], draft: null, msg: '', name: '', code: '', forList: 'collection' };
@@ -252,6 +252,7 @@
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     stopSpeaking();
+    S.limit = 150;
     if (view === 'records' || view === 'wish') renderShelf();
     else if (view === 'add') renderAdd();
     else if (view === 'edit' && S.edit) renderEdit();
@@ -304,7 +305,7 @@
     }
     const sub = wish
       ? all.length + (all.length === 1 ? ' record' : ' records') + ' I would like to find'
-      : all.length + (all.length === 1 ? ' record' : ' records') + (total ? ' · worth about <strong>' + esc(money(total)) + '</strong>' : '') +
+      : all.length.toLocaleString() + (all.length === 1 ? ' record' : ' records') + (total ? ' · worth about <strong>' + esc(money(total)) + '</strong>' : '') +
         (need ? ' · <strong class="need-count">' + need + ' still need a picture sleeve</strong>' : '');
     const toCheck = all.filter(r => r.importStatus === 'notFound' || r.importStatus === 'pending').length;
     if (S.filter === 'check' && !toCheck) S.filter = 'all';
@@ -337,7 +338,8 @@
     return u ? '<img class="' + cls + '" src="' + esc(u) + '" alt="" loading="lazy">' : '<div class="' + cls + ' cover-blank" aria-hidden="true"></div>';
   }
   function badge(r) {
-    const check = r.importStatus === 'notFound' ? '<span class="badge check">' + icon.search + 'Check this one</span>'
+    const showing = S.filter === 'check';
+    const check = !showing ? '' : r.importStatus === 'notFound' ? '<span class="badge check">' + icon.search + 'Check this one</span>'
       : r.importStatus === 'pending' ? '<span class="badge unknown">Not looked up yet</span>' : '';
     return check + sleeveBadge(r);
   }
@@ -345,20 +347,25 @@
     if (r.list === 'wish') return '';
     if (r.haveCover === true) return '<span class="badge have">' + icon.check + 'Have picture sleeve</span>';
     if (r.haveCover === false) return '<span class="badge need">' + icon.box + 'Need picture sleeve</span>';
-    return '<span class="badge unknown">Picture sleeve: not marked</span>';
+    return '';
   }
 
+  // Only the first 150 tiles are drawn (then "Show more"), so a 10,000-record shelf stays quick.
   function renderGrid() {
     const grid = document.getElementById('grid');
     if (!grid) return;
-    const rs = visibleRecords();
-    if (!rs.find(r => r.id === S.selId)) S.selId = rs[0] ? rs[0].id : null;
+    const all = visibleRecords();
+    if (!all.find(r => r.id === S.selId)) S.selId = all[0] ? all[0].id : null;
+    const rs = all.slice(0, S.limit);
+    const more = all.length - rs.length;
     grid.innerHTML = rs.length ? rs.map(r => {
       const amt = amountFor(r);
       return '<button class="tile" data-action="select" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === S.selId) + '">' +
         coverImg(r, 'cover') + '<span class="t">' + esc(r.title || 'Untitled') + '</span><span class="a">' + esc(r.artist) + '</span>' +
         (amt != null ? '<span class="v">' + esc(money(amt)) + '</span>' : '') + badge(r) + '</button>';
-    }).join('') : '<p class="muted" style="grid-column: 1 / -1; font-size: 1.1rem">No records match. Try a different word, or press "All records".</p>';
+    }).join('') + (more ? '<div class="more-row"><span class="muted">Showing ' + rs.length.toLocaleString() + ' of ' + all.length.toLocaleString() + '</span>' +
+      '<button class="btn" data-action="show-more">Show ' + Math.min(more, 150) + ' more</button></div>' : '')
+      : '<p class="muted" style="grid-column: 1 / -1; font-size: 1.1rem">No records match. Try a different word, or press "All records".</p>';
     renderDetail();
   }
 
@@ -699,7 +706,7 @@
     const field = (id, label, v, ph, full) => '<div class="field' + (full ? ' full' : '') + '"><label for="e-' + id + '">' + label + '</label>' +
       '<input id="e-' + id + '" name="' + id + '" class="input" value="' + esc(v || '') + '" placeholder="' + esc(ph || '') + '" autocomplete="off"></div>';
     const title = E.isNew ? (E.fromLookup ? 'Check the details, then save' : 'Type in the details') : 'Edit record';
-    const sub = E.isNew && E.fromLookup ? 'We filled in what we found. Change anything that isn’t right.' : 'Fill in what you know. Only the album name is needed.';
+    const sub = E.isNew && E.fromLookup ? 'We filled in what we found. Change anything that isn’t right.' : 'Fill in what you know. Only the title is needed.';
     main.innerHTML = '<form data-form="edit" class="editor" novalidate>' +
       '<div class="page-head"><div><h1>' + esc(title) + '</h1><div class="sub">' + esc(sub) + ' Nothing is saved until you press <strong>Save</strong>.</div></div></div>' +
       '<div class="editor-grid">' +
@@ -709,7 +716,7 @@
       '<button class="btn green-line" type="button" data-action="edit-find-online">' + icon.search + (r.mbid ? 'Look it up again online' : 'Find this record online') + '</button></div>' +
       (r.importStatus === 'notFound' ? '<p class="check-note">This record came from your list but wasn’t found online automatically. Check the name and artist, then press “Find this record online”.</p>' : '') +
       '<div class="fields">' +
-      field('title', 'Album name', r.title, 'For example: Elvis', true) + field('artist', 'Artist or band', r.artist, 'For example: Elvis Presley', true) +
+      field('title', 'Title (song or album)', r.title, 'For example: Hound Dog', true) + field('artist', 'Artist or band', r.artist, 'For example: Elvis Presley', true) +
       field('year', 'Year', r.year, 'For example: 1956') + field('country', 'Country', r.country, 'For example: US') +
       field('label', 'Record label', r.label, 'For example: RCA Victor') + field('catno', 'Catalog number', r.catno, 'On the spine or centre label') +
       field('barcode', 'Barcode', r.barcode, 'Newer records only') + field('format', 'Format', r.format, 'For example: 12" Vinyl') +
@@ -749,7 +756,7 @@
 
   async function saveEditor() {
     const r = readEditForm();
-    if (!r.title) { toast('Please type the album name.', true); const t = document.getElementById('e-title'); if (t) t.focus(); return; }
+    if (!r.title) { toast('Please type the title.', true); const t = document.getElementById('e-title'); if (t) t.focus(); return; }
     if (r.importStatus === 'pending' && r.mbid) r.importStatus = '';
     if (r.myValue && !parseMoney(r.myValue)) { toast('The value should be a number, like 25 or $25.', true); return; }
     try {
@@ -885,8 +892,10 @@
       '<label class="check"><input type="checkbox" id="imp-values"' + (I.values && S.settings.hasDiscogs ? ' checked' : '') + (S.settings.hasDiscogs ? '' : ' disabled') + '> Look up the value of each record too' +
       (S.settings.hasDiscogs ? '' : ' <span class="muted">(add your Discogs key in Settings first)</span>') + '</label>' +
       '<label class="check"><input type="checkbox" id="imp-dupes"' + (I.skipDupes ? ' checked' : '') + '> Skip records that are already on the shelf</label>' +
-      '<p class="muted">Looking up ' + recs.length + ' records takes ' + minutes(recs.length * perRec / 60) + '. You can keep using the app, or press Stop and carry on another day. Every record is saved straight away.</p>' +
-      '<div class="row"><button class="btn yellow tall" data-action="imp-start"' + (recs.length ? '' : ' disabled') + '>' + icon.check + 'Import ' + recs.length + ' records and look them up</button>' +
+      '<label class="check"><input type="checkbox" id="imp-now"' + (I.lookupNow ? ' checked' : '') + '> Start looking them up online straight away (songs and sleeve pictures)</label>' +
+      '<p class="muted">' + (I.lookupNow ? 'Looking up ' + recs.length.toLocaleString() + ' records takes ' + minutes(recs.length * perRec / 60) + '. You can keep using the app, or press Stop and carry on another day.'
+        : 'They will all be on the shelf at once. Press “Continue looking up” on My Records whenever you like, and it carries on from where it stopped.') + ' Every record is saved straight away.</p>' +
+      '<div class="row"><button class="btn yellow tall" data-action="imp-start"' + (recs.length ? '' : ' disabled') + '>' + icon.check + 'Import ' + recs.length.toLocaleString() + ' records' + (I.lookupNow ? ' and look them up' : '') + '</button>' +
       '<button class="btn tall" data-action="imp-reset">Choose a different file</button></div></section>';
   }
 
@@ -921,14 +930,21 @@
     let recs = impRecords();
     let skipped = 0;
     if (I.skipDupes) {
-      const seen = new Set(S.records.map(CI.dupKey));
-      recs = recs.filter(r => { const k = CI.dupKey(r); if (seen.has(k)) { skipped++; return false; } seen.add(k); return true; });
+      // Only records already on the shelf are skipped: two rows alike in the list may be two copies.
+      const onShelf = new Set(S.records.map(CI.dupKey));
+      recs = recs.filter(r => { if (onShelf.has(CI.dupKey(r))) { skipped++; return false; } return true; });
     }
     if (!recs.length) { toast(skipped ? 'All of those are already on the shelf.' : 'There are no records to import.', true); return; }
     try {
       const saved = await api.addMany(recs);
       const d = await api.load(); S.records = d.records || S.records;
-      toast('Imported ' + saved.length + ' records. Now looking them up…');
+      if (!I.lookupNow) {
+        toast('Imported ' + saved.length.toLocaleString() + ' records' + (skipped ? ' (' + skipped + ' already on the shelf)' : ''));
+        S.imp = freshImp(); S.filter = 'all';
+        go(I.list === 'wish' ? 'wish' : 'records');
+        return;
+      }
+      toast('Imported ' + saved.length.toLocaleString() + ' records. Now looking them up…');
       runLookups(saved.map(r => r.id), skipped);
     } catch (e) { toast(e.message, true); }
   }
@@ -1060,11 +1076,12 @@
       (s.hasDiscogs ? '<div class="row"><button class="btn green-line" data-action="test-discogs">' + icon.check + 'Test my Discogs key</button></div><div id="dtest" aria-live="polite"></div>' : '') +
       '<p class="muted">For a value that matches each record’s condition, Discogs also asks you to fill in <a class="link" href="#" data-action="open" data-url="https://www.discogs.com/settings/seller">Seller Settings</a> once (you never have to sell anything). Until then, the app shows the cheapest copy for sale.</p></section>' +
 
-      '<p class="small muted">The key is kept on this computer only, locked with Windows’ own protection, and is never put in backups.</p>' +
+      '<p class="small muted">' + (s.portable ? 'In the portable version the key is kept in the program’s own folder, so it moves with it to another computer. It is never put in backups.'
+        : 'The key is kept on this computer only, locked with Windows’ own protection, and is never put in backups.') + '</p>' +
       '<section class="panel"><h2>Keep my collection safe</h2><p>Make a backup now and then, for example onto a USB stick.</p>' +
       '<div class="row"><button class="btn primary" data-action="backup">Back up my collection</button><button class="btn" data-action="restore">Restore from a backup</button>' +
       '<button class="btn" data-action="data-folder">Show where it is saved</button><button class="btn" data-action="open-log">Open the look-up log</button></div>' +
-      '<p class="small muted">Saved in: ' + esc(s.dataDir || '') + '</p></section>' +
+      '<p class="small muted">' + (s.portable ? '<strong>Portable version:</strong> records, pictures and settings are kept in this folder next to the program, so you can copy the whole folder to another computer. ' : '') + 'Saved in: ' + esc(s.dataDir || '') + '</p></section>' +
       '<p class="small muted">Killion\'s Record Shelf ' + esc(S.version) + '. Record details from MusicBrainz and the Cover Art Archive; values from Discogs.</p>';
   }
 
@@ -1091,7 +1108,8 @@
   // ---------------- clicks ----------------
   const actions = {
     'go-add': el => { S.add = freshAdd(); S.add.forList = el.dataset.list || 'collection'; go('add'); },
-    'filter': el => { S.filter = el.dataset.id; renderShelf(); },
+    'filter': el => { S.filter = el.dataset.id; S.limit = 150; renderShelf(); },
+    'show-more': () => { S.limit += 150; const y = main.scrollTop; renderGrid(); main.scrollTop = y; },
     'select': el => { S.selId = el.dataset.id; S.side = 'front'; stopSpeaking(); document.querySelectorAll('.tile').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.id === S.selId))); renderDetail();
       const d = document.getElementById('detail'); if (d && d.getBoundingClientRect().top > window.innerHeight * 0.6) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
     'side': el => { S.side = el.dataset.id; renderDetail(); },
@@ -1304,7 +1322,7 @@
   });
 
   main.addEventListener('input', e => {
-    if (e.target.id === 'q') { S.q = e.target.value; renderGrid(); }
+    if (e.target.id === 'q') { S.q = e.target.value; S.limit = 150; renderGrid(); }
     if (S.view === 'edit' && e.target.closest('form[data-form="edit"]')) {
       markDirty();
       if (e.target.id === 'e-myValue') { S.edit.rec.myValue = e.target.value; refreshEditValue(); }
@@ -1316,7 +1334,8 @@
     if (t.id === 'imp-header') { S.imp.hasHeader = t.checked; renderImport(); return; }
     if (t.id === 'imp-values') { S.imp.values = t.checked; renderImport(); return; }
     if (t.id === 'imp-dupes') { S.imp.skipDupes = t.checked; return; }
-    if (t.id === 'sort') { S.sort = t.value; renderGrid(); return; }
+    if (t.id === 'imp-now') { S.imp.lookupNow = t.checked; renderImport(); return; }
+    if (t.id === 'sort') { S.sort = t.value; S.limit = 150; renderGrid(); return; }
     if (t.dataset && t.dataset.field) {
       const r = byId(t.dataset.id); if (!r) return;
       try { await saveRec({ ...r, [t.dataset.field]: t.value }); toast('Saved'); } catch (err) { toast(err.message, true); }
@@ -1324,7 +1343,15 @@
   });
   // Hide search thumbnails that have no picture.
   main.addEventListener('error', e => {
-    if (e.target.tagName === 'IMG' && e.target.hasAttribute('data-hide-broken')) e.target.style.visibility = 'hidden';
+    const img = e.target;
+    if (img.tagName !== 'IMG') return;
+    if (img.hasAttribute('data-hide-broken')) { img.style.visibility = 'hidden'; return; }
+    if (img.classList.contains('cover') || img.classList.contains('sleeve')) {
+      const blank = document.createElement('div');
+      blank.className = img.className + ' cover-blank';
+      blank.setAttribute('aria-hidden', 'true');
+      img.replaceWith(blank);
+    }
   }, true);
 
   load();

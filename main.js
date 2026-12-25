@@ -9,11 +9,22 @@ const lookup = require('./src/lookup');
 let win = null;
 let store = null;
 
+// Portable version: everything (records, pictures, settings, Discogs key) lives in a folder
+// next to the program, so the whole thing can be carried to another computer on a USB stick.
+// electron-builder's portable exe sets PORTABLE_EXECUTABLE_DIR; a file named "portable.txt"
+// next to Killion's Record Shelf.exe does the same for an unpacked copy.
+const exeDir = path.dirname(process.execPath);
+const portableDir = process.env.PORTABLE_EXECUTABLE_DIR || (fs.existsSync(path.join(exeDir, 'portable.txt')) ? exeDir : '');
+if (portableDir) app.setPath('userData', path.join(portableDir, "Killion's Record Shelf Data"));
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
 function crypt() {
+  // Windows locks encrypted keys to one computer and user, so the portable version keeps the
+  // key readable in its own folder; it travels with the records.
+  if (portableDir) return null;
   try {
     if (!safeStorage.isEncryptionAvailable()) return null;
     return {
@@ -75,11 +86,14 @@ app.whenReady().then(() => {
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => { try { if (store) store.flush(); } catch (e) { /* nothing more to do */ } });
 
 // ---------------------------------------------------------------------------
 function coverUrl(name) {
+  // No disk check here: with thousands of records that slowed down opening the app.
+  // A missing picture file just shows the plain record picture instead.
   const p = store.coverPath(name);
-  return p && fs.existsSync(p) ? pathToFileURL(p).toString() : '';
+  return p ? pathToFileURL(p).toString() : '';
 }
 
 function withUrls(r) {
@@ -146,11 +160,13 @@ async function getPrices(rec) {
 function registerIpc() {
   handle('data:load', () => ({
     records: store.all().map(withUrls),
-    settings: store.publicSettings(),
+    settings: { ...store.publicSettings(), portable: !!portableDir },
     version: app.getVersion()
   }));
 
-  handle('record:save', rec => withUrls(store.upsert(rec)));
+  // Saves are gathered up and written once a moment later, so looking up thousands of
+  // imported records doesn't rewrite the whole file for every single one.
+  handle('record:save', rec => { const r = store.upsert(rec, { noSave: true }); store.saveSoon(); return withUrls(r); });
   handle('record:delete', id => { store.remove(String(id)); return true; });
 
   handle('cover:saveImage', dataUrl => {
@@ -214,7 +230,7 @@ function registerIpc() {
 
   // Many records at once (CSV import): one save to disk at the end.
   handle('records:addMany', list => {
-    const items = Array.isArray(list) ? list.slice(0, 5000) : [];
+    const items = Array.isArray(list) ? list.slice(0, 50000) : [];
     const added = items.map(r => withUrls(store.upsert(r, { noSave: true })));
     store.save();
     return added;

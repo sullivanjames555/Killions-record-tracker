@@ -30,7 +30,20 @@ class Store {
     return JSON.parse(JSON.stringify(EMPTY));
   }
 
+  // Write within a second, gathering many quick changes into one write.
+  saveSoon(ms = 1200) {
+    this.dirty = true;
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; if (this.dirty) this.save(); }, ms);
+  }
+
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.dirty) this.save();
+  }
+
   save() {
+    this.dirty = false;
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 1), 'utf8');
     if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.bak');
@@ -50,6 +63,7 @@ class Store {
   }
 
   remove(id) {
+    this.flush();
     const r = this.data.records.find(x => x.id === id);
     this.data.records = this.data.records.filter(x => x.id !== id);
     this.save();
@@ -121,6 +135,7 @@ class Store {
 
   // ---- backup ----
   backupTo(folder) {
+    this.flush();
     const stamp = new Date().toISOString().slice(0, 10);
     const dest = path.join(folder, 'Killion\'s Record Shelf backup ' + stamp);
     fs.mkdirSync(path.join(dest, 'covers'), { recursive: true });

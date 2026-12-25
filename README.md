@@ -107,3 +107,18 @@ npm run dist       # build the NSIS installer (x64 + ia32) into dist\
 If every computer is on Windows 10 or 11, change `"electron"` in `package.json` to a current version and rebuild.
 
 Record details come from MusicBrainz (CC0) and pictures from the Cover Art Archive; values come from the Discogs API. MusicBrainz asks apps to make no more than one request per second, and the app keeps to that.
+
+## Giving it to someone, or moving it to another computer
+
+**The portable version is the easiest.** `Killions-Record-Shelf-Portable-x.x.x.exe` needs no installing, and keeps everything (records, sleeve pictures, settings and the Discogs key) in a folder called *Killion's Record Shelf Data*, right next to the program.
+
+1. Make a folder, for example on a USB stick, and put the portable exe in it.
+2. Run it on your own computer and set it up: in **Settings** choose the kind of records (e.g. 7-inch singles), the text size and the Discogs key, then use **Import a list**.
+3. Close it and copy the **whole folder** (the exe and the *Data* folder) to the other computer, for example into Documents.
+4. On that computer, right-click the exe and choose **Send to › Desktop (create shortcut)**.
+
+The portable version takes a few extra seconds to open, because it unpacks itself each time.
+
+**With the installer:** on the first computer go to **Settings › Back up my collection**. Install on the other computer, then use **Settings › Restore from a backup**. Records, pictures and settings come across. The Discogs key has to be pasted in again, because the installed version locks it to the computer it was typed on.
+
+**From ORGANIZE! Your Collection:** see `tools/organize-import/README.md`.
