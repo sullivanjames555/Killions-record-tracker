@@ -32,7 +32,7 @@ To publish a release: on GitHub open **Releases → Draft a new release**, type 
 2. Unzip this folder somewhere, for example `Documents\record-shelf`.
 3. Double-click **`Build-Installer.bat`**.
    The first run downloads the building blocks (a few minutes), runs the self-tests, then builds the installer.
-4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.0.1.exe`**.
+4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.0.2.exe`**.
 
 That one installer works on Windows 8, 8.1, 10 and 11, in both 32-bit and 64-bit versions.
 
@@ -40,7 +40,7 @@ To try the program without installing it, double-click **`Try-Without-Installing
 
 ## 2. Install it on the record collector's computer
 
-Copy `Killions-Record-Shelf-Setup-2.0.1.exe` over (on a USB stick, for example) and double-click it.
+Copy `Killions-Record-Shelf-Setup-2.0.2.exe` over (on a USB stick, for example) and double-click it.
 It installs without asking any questions, puts **Killion's Record Shelf** on the desktop and in the Start menu, and opens it.
 
 **"Windows protected your PC"**: Windows shows this for any program that isn't code-signed. Click **More info** and then **Run anyway**.

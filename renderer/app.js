@@ -252,19 +252,10 @@
     if (i >= 0) S.records[i] = saved; else S.records.unshift(saved);
     return saved;
   }
-  // The side menu must never be cut off: if it is taller than the window, it moves to the top of the page instead.
-  const appEl = document.querySelector('.app'), sideEl = document.querySelector('.side');
-  function fitMenu() {
-    appEl.classList.remove('side-top');
-    if (getComputedStyle(sideEl).position === 'sticky' && sideEl.scrollHeight > sideEl.clientHeight + 1) appEl.classList.add('side-top');
-  }
-  window.addEventListener('resize', () => { clearTimeout(fitMenu.t); fitMenu.t = setTimeout(fitMenu, 80); });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMenu);
   function applyTextSize() {
     const n = Math.max(1, Math.min(3, Number(S.settings.textSize) || 1));
     document.documentElement.dataset.text = n;
     document.querySelectorAll('[data-action="text-size"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === n)));
-    fitMenu();
   }
   async function setTextSize(n) {
     S.settings.textSize = n; applyTextSize();
@@ -281,7 +272,6 @@
     const cur = S.view === 'record' ? S.from : S.view === 'print' ? S.printFrom || 'value' : S.view;
     navEl.innerHTML = NAV.map(([v, label, ic, cls]) => '<button type="button" class="nav-btn ' + (cls || '') + (cur === v ? ' active' : '') + '" data-view="' + v + '"' + (cur === v ? ' aria-current="page"' : '') + '>' +
       icon[ic] + '<span>' + esc(label) + '</span>' + (counts[v] != null ? '<span class="count"><span class="sr-only">(</span>' + counts[v].toLocaleString() + '<span class="sr-only">)</span></span>' : '') + '</button>').join('');
-    if (!updateNav.done) { updateNav.done = true; fitMenu(); }
   }
   async function go(v, o = {}) {
     if (!o.force && S.edit && S.edit.dirty) {
