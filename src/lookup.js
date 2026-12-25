@@ -277,7 +277,7 @@ const GRADES = {
 // "note" records why something is missing, so the screen can explain it.
 async function prices(discogsId, token, http = request) {
   const out = { nm: null, vgp: null, vg: null, g: null, lowest: null, forSale: null, anyLowest: null, anyForSale: null,
-    currency: 'USD', checkedAt: new Date().toISOString(), note: '' };
+    currency: 'USD', checkedAt: new Date().toISOString(), note: '', sleeve: '' };
   const notes = [];
   const h = { headers: discogsHeaders(token) };
   const id = encodeURIComponent(discogsId);
@@ -300,6 +300,7 @@ async function prices(discogsId, token, http = request) {
       if (typeof rel.lowest_price === 'number' && rel.lowest_price > 0) out.lowest = round(rel.lowest_price);
       if (typeof rel.num_for_sale === 'number') out.forSale = rel.num_for_sale;
       masterId = rel.master_id || null;
+      out.sleeve = listsPictureSleeve(rel) ? 'yes' : 'no';
     }
   } catch (e) { if (e.status === 401) throw e; }
   if (out.lowest == null) {
@@ -319,6 +320,14 @@ async function prices(discogsId, token, http = request) {
   if (!out.forSale && out.lowest == null) notes.push('noneForSale');
   out.note = notes.join(',');
   return out;
+}
+
+// Does this Discogs release say it comes with a picture sleeve? Then its prices are for the record WITH the sleeve.
+function listsPictureSleeve(rel) {
+  const words = [];
+  for (const f of rel.formats || []) words.push(f.text || '', ...(f.descriptions || []));
+  words.push(rel.notes || '');
+  return /picture\s*sleeve|pic(ture)?\s*cover|\bp\s*\/\s*s\b/i.test(words.join(' '));
 }
 
 // Settings › "Test my Discogs key": is the key accepted, and are condition prices available?
@@ -376,4 +385,4 @@ function parseIdentify(reply) {
   return { artist: s(o.artist), title: s(o.title), year: s(o.year), label: s(o.label), catno: s(o.catalog_number), barcode: s(o.barcode), confidence: s(o.confidence) || 'low' };
 }
 
-module.exports = { TYPES, fitsType, setPacing, request, search, details, coverUrls, download, discogsFind, prices, testDiscogs, identifyPhoto, parseIdentify, buildQuery, mapRelease, msToTime, GRADES };
+module.exports = { listsPictureSleeve, TYPES, fitsType, setPacing, request, search, details, coverUrls, download, discogsFind, prices, testDiscogs, identifyPhoto, parseIdentify, buildQuery, mapRelease, msToTime, GRADES };

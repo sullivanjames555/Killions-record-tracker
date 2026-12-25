@@ -285,7 +285,7 @@ class Store {
 const STR = ['id', 'list', 'title', 'artist', 'year', 'label', 'catno', 'barcode', 'country', 'format', 'mbid', 'rgid',
   'discogsId', 'coverFront', 'coverBack', 'userPhoto', 'coverSource', 'condition', 'sleeveCondition', 'notes', 'paid', 'myValue',
   'importStatus', 'addedAt', 'memWhere', 'memWho', 'memories', 'pressing', 'valueTriedAt', 'valueTriedNote', 'backSource',
-  'chart', 'chartPeak', 'musicType', 'oldCondition', 'oldSleeveCondition', 'oldValue', 'oldNotes', 'notesParsed', 'coverTriedAt'];
+  'chart', 'chartPeak', 'musicType', 'oldCondition', 'oldSleeveCondition', 'oldValue', 'oldNotes', 'notesParsed', 'coverTriedAt', 'sleeveValue'];
 
 // Every picture file a record uses: reference artwork, its back, and the owner's own photos.
 function pictureFiles(r) {
@@ -320,7 +320,8 @@ function sanitizeRecord(input) {
   out.prices = p && typeof p === 'object' ? {
     nm: price(p.nm), vgp: price(p.vgp), vg: price(p.vg), g: price(p.g),
     lowest: price(p.lowest), forSale: num(p.forSale), anyLowest: price(p.anyLowest), anyForSale: num(p.anyForSale),
-    currency: String(p.currency || 'USD').slice(0, 3), checkedAt: String(p.checkedAt || ''), note: String(p.note || '').slice(0, 200)
+    currency: String(p.currency || 'USD').slice(0, 3), checkedAt: String(p.checkedAt || ''), note: String(p.note || '').slice(0, 200),
+    sleeve: p.sleeve === 'yes' || p.sleeve === 'no' ? p.sleeve : ''
   } : null;
   return out;
 }

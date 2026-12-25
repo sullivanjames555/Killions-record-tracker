@@ -36,7 +36,7 @@
   ];
   const typeInfo = id => RECORD_TYPES.find(t => t[0] === id) || RECORD_TYPES[5];
   const FILTERS = [['all', 'All records'], ['have', 'Have the picture sleeve'], ['need', 'Need a picture sleeve'], ['unmarked', 'Picture sleeve not marked yet'],
-    ['novalue', 'Not yet valued'], ['charted', 'Billboard chart hits'], ['top10', 'Billboard Top 10 hits'], ['number1', 'Billboard number one hits'], ['check', 'Need checking (from the import)']];
+    ['novalue', 'Not yet valued'], ['sleevenoprice', 'Picture sleeve not priced online'], ['charted', 'Billboard chart hits'], ['top10', 'Billboard Top 10 hits'], ['number1', 'Billboard number one hits'], ['check', 'Need checking (from the import)']];
   const SORTS = [['artist', 'Artist, A to Z'], ['title', 'Title, A to Z'], ['year', 'Year, oldest first'], ['year-new', 'Year, newest first'],
     ['value', 'Value, highest first'], ['chart', 'Billboard peak, highest first'], ['recent', 'Recently added']];
   const PAGE = 150;
@@ -68,12 +68,47 @@
     if (p.anyLowest > 0) return { amount: p.anyLowest, kind: 'any', basis: 'The cheapest copy of any version of this record for sale on Discogs (an asking price, not your exact pressing).' };
     return null;
   }
-  // The amount counted in totals: his own valuation first, then the market estimate.
+  // His values from the old program: "record $8.00 + picture sleeve $15.00", or just "$5.00".
+  function oldValues(r) {
+    const t = String((r && r.oldValue) || '');
+    let m = /record\s*\$\s*([\d,.]+)\s*\+\s*picture sleeve\s*\$\s*([\d,.]+)/i.exec(t);
+    if (m) return { record: parseMoney(m[1]), sleeve: parseMoney(m[2]) };
+    m = /\$\s*([\d,.]+)/.exec(t);
+    return m ? { record: parseMoney(m[1]), sleeve: null } : { record: null, sleeve: null };
+  }
+  // His own picture sleeve value: what he typed, else the one from his old program.
+  function sleeveValueOf(r) {
+    const typed = parseMoney(r && r.sleeveValue);
+    if (typed) return { amount: typed, from: 'yours' };
+    const old = oldValues(r).sleeve;
+    return old ? { amount: old, from: 'old' } : null;
+  }
+  // The online picture: the record price, and whether the picture sleeve is priced too.
+  //   included: the Discogs listing is for the record with its picture sleeve
+  //   notFound: he has the sleeve, but no online price covers it
+  //   notHave / unmarked / unchecked
+  function onlineInfo(r) {
+    const m = market(r);
+    if (!m) return null;
+    const flag = r.prices && r.prices.sleeve;
+    let sleeve;
+    if (r.haveCover === false) sleeve = 'notHave';
+    else if (flag === 'yes') sleeve = 'included';
+    else if (r.haveCover !== true) sleeve = 'unmarked';
+    else if (flag === 'no') sleeve = 'notFound';
+    else sleeve = 'unchecked';
+    return { record: m, sleeve };
+  }
+  // The amount counted in totals. His own listed value always comes first and is never changed by an update.
+  // Otherwise: the online record price, plus his own picture sleeve value when no online price covers the sleeve.
   function valueInfo(r) {
     const mine = parseMoney(r && r.myValue);
     if (mine) return { amount: mine, source: 'mine', label: 'Your own value' };
-    const m = market(r);
-    return m ? { amount: m.amount, source: 'market', label: 'Estimated market value' } : null;
+    const o = onlineInfo(r);
+    if (!o) return null;
+    const sv = sleeveValueOf(r);
+    if ((o.sleeve === 'notFound' || o.sleeve === 'unchecked') && sv) return { amount: Math.round((o.record.amount + sv.amount) * 100) / 100, source: 'market', label: 'Online record price + your picture sleeve value', withSleeve: sv };
+    return { amount: o.record.amount, source: 'market', label: 'Estimated market value' };
   }
   const amountFor = r => { const v = valueInfo(r); return v ? v.amount : null; };
   // A failed or empty update never wipes a value that was found before.
@@ -268,6 +303,10 @@
     const n = Math.max(1, Math.min(3, Number(S.settings.textSize) || 1));
     document.documentElement.dataset.text = n;
     document.querySelectorAll('[data-action="text-size"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === n)));
+    // The page lays itself out by how many letters fit across. Chromium only re-checks that when the window changes size,
+    // so after a text-size change, make it look again.
+    const m = document.getElementById('main');
+    m.style.containerType = 'normal'; void m.offsetWidth; m.style.containerType = '';
   }
   async function setTextSize(n) {
     S.settings.textSize = n; applyTextSize();
@@ -333,6 +372,7 @@
       case 'unmarked': return r.haveCover !== true && r.haveCover !== false;
       case 'novalue': return amountFor(r) == null;
       case 'check': return r.importStatus === 'notFound' || r.importStatus === 'pending';
+      case 'sleevenoprice': { const o = onlineInfo(r); return r.haveCover === true && (!o || o.sleeve !== 'included'); }
       case 'charted': return Number(r.chartPeak) > 0;
       case 'top10': return Number(r.chartPeak) > 0 && Number(r.chartPeak) <= 10;
       case 'number1': return Number(r.chartPeak) === 1;
@@ -544,15 +584,22 @@
       '<p class="small muted">Standard collector grade: <strong>' + esc(c.grade) + '</strong>. The condition is used to pick the right price.</p>' +
       (r.oldCondition ? '<p class="old-word">In your old program this record was graded <strong>' + esc(r.oldCondition) + '</strong>.' + (OLD_SCALE[String(r.oldCondition).toLowerCase()] ? ' ' + OLD_SCALE[String(r.oldCondition).toLowerCase()] : '') + '</p>' : '');
   }
+  const SLEEVE_TEXT = {
+    included: ['have', 'Included', 'Discogs lists this record with its picture sleeve, so the record price includes the sleeve.'],
+    notFound: ['need', 'No online price found', 'Discogs lists this pressing without a picture sleeve, so its price is for the record alone. There is no reliable free source that prices picture sleeves on their own.'],
+    unchecked: ['unknown', 'Not checked yet', 'Press “Update estimated value” to check whether the Discogs price includes the picture sleeve.'],
+    notHave: ['unknown', 'Not needed', 'You don’t have the picture sleeve, so the record price is the right one.'],
+    unmarked: ['unknown', 'Picture sleeve not marked', 'Mark whether you have the picture sleeve, above, to see how it is valued.']
+  };
   function valuationHtml(r, o = {}) {
     const E = S.edit;
     const hasKey = !!S.settings.hasDiscogs;
-    if (E && E.pending && E.pending.value) return '<div class="valuation"><div class="k">Estimated market value</div>' + '<div class="row"><span class="disc mini" aria-hidden="true"></span><span>Checking Discogs…</span></div></div>';
-    const m = market(r), p = r.prices || {}, note = p.note || '';
+    if (E && E.pending && E.pending.value) return '<div class="valuation"><div class="k">Online estimate</div>' + '<div class="row"><span class="disc mini" aria-hidden="true"></span><span>Checking Discogs…</span></div></div>';
+    const on = onlineInfo(r), m = on && on.record, p = r.prices || {}, note = p.note || '';
     let why = '';
     if (!m) {
-      if (!hasKey) why = 'Values come from Discogs. Add your free Discogs key in Settings to look them up.';
-      else if (!r.prices) why = 'The market value hasn’t been checked yet.';
+      if (!hasKey) why = 'Online prices come from Discogs. Add your free Discogs key in Settings to look them up.';
+      else if (!r.prices) why = 'The online price hasn’t been checked yet.';
       else if (note.includes('noMatch')) why = 'Discogs couldn’t find this exact record. Check the title, artist and catalog number, then update again.';
       else if (note.includes('noneForSale')) why = 'Nobody has this record for sale on Discogs right now, so there is no price to go by.';
       else why = 'No price was found on Discogs.';
@@ -560,32 +607,51 @@
     const days = p.checkedAt ? (Date.now() - Date.parse(p.checkedAt)) / 86400000 : 0;
     const q = encodeURIComponent([r.artist, r.title].filter(Boolean).join(' '));
     const dUrl = r.discogsId ? 'https://www.discogs.com/release/' + encodeURIComponent(r.discogsId) : 'https://www.discogs.com/search/?type=release&q=' + q;
-    const eUrl = 'https://www.ebay.com/sch/i.html?_nkw=' + q + '+record&LH_Sold=1&LH_Complete=1';
-    let html = '<div class="valuation" id="valuation"><div class="k">Estimated market value</div>' +
-      (m ? '<div class="big">' + esc(money(m.amount)) + '</div><p class="basis">' + esc(m.basis) + '</p>' : '<div class="big none">Not yet valued</div><p class="basis">' + esc(why) + '</p>') +
+    const eUrl = 'https://www.ebay.com/sch/i.html?_nkw=' + q + (r.haveCover === true ? '+picture+sleeve' : '+record') + '&LH_Sold=1&LH_Complete=1';
+    const st = on ? SLEEVE_TEXT[on.sleeve] : null;
+    const found = (ok, text) => '<span class="found ' + (ok ? 'yes' : 'no') + '">' + (ok ? '✓ ' : '✗ ') + esc(text) + '</span>';
+    // ---- 1. online estimate (from Discogs) ----
+    let html = '<div class="valuation" id="valuation"><div class="k">Online estimate (Discogs)</div>' +
+      (m ? '<div class="big">' + esc(money(m.amount)) + (on.sleeve === 'notFound' ? ' <span class="qual">record only</span>' : on.sleeve === 'included' ? ' <span class="qual">with picture sleeve</span>' : '') + '</div>'
+        : '<div class="big none">Not yet valued</div><p class="basis">' + esc(why) + '</p>') +
+      '<div class="found-row" aria-label="What was found online">' + found(!!m, m ? 'Record price found' : 'No record price found') +
+      (r.list === 'wish' ? '' : r.haveCover === true ? found(on && on.sleeve === 'included', on && on.sleeve === 'included' ? 'Picture sleeve included' : 'No picture sleeve price found') : '') + '</div>' +
+      (m ? '<dl class="val-lines"><dt>Record</dt><dd>' + esc(money(m.amount)) + ' · ' + esc(m.basis) + '</dd>' +
+        (r.list === 'wish' ? '' : '<dt>Picture sleeve</dt><dd><strong>' + esc(st[1]) + '.</strong> ' + esc(st[2]) + '</dd>') + '</dl>' : '') +
       (p.checkedAt ? '<div class="meta"><span>Source: Discogs</span><span>Checked ' + esc(dateText(p.checkedAt)) + ' (' + esc(ago(p.checkedAt)) + ')</span></div>' : '') +
       (m && days > 180 ? '<p class="basis"><strong>This price is more than six months old.</strong> Prices change, so it is worth updating.</p>' : '') +
-      (r.valueTriedAt ? '<p class="basis">The last update, ' + esc(dateText(r.valueTriedAt)) + ', found no newer price, so the last known value is kept.</p>' : '') +
+      (r.valueTriedAt ? '<p class="basis">The last update, ' + esc(dateText(r.valueTriedAt)) + ', found no newer price, so the last known price is kept.</p>' : '') +
       (m && m.kind !== 'cond' && note.includes('needsSeller') ? '<p class="basis">For a price that matches the condition, fill in Seller Settings on the Discogs account once (see Settings).</p>' : '') +
       '<div class="row">' + (hasKey ? btn({ action: 'update-value', label: 'Update estimated value', icon: 'refresh', id: 'upd-val' }) : btn({ view: 'settings', label: 'Set up values in Settings', icon: 'gear' })) +
-      btn({ action: 'open', data: { url: dUrl }, label: 'See it on Discogs' }) + btn({ action: 'open', data: { url: eUrl }, label: 'eBay sold prices' }) + '</div>' +
-      '<p class="disclaim">An estimate to guide you, not a guaranteed selling price. What a record sells for depends on the buyer, the exact pressing and its condition.</p></div>';
+      btn({ action: 'open', data: { url: dUrl }, label: 'See it on Discogs' }) + btn({ action: 'open', data: { url: eUrl }, label: r.haveCover === true ? 'eBay sold prices (with sleeve)' : 'eBay sold prices' }) + '</div>' +
+      '<p class="disclaim">An estimate to guide you, not a guaranteed selling price. Online prices never change your own values below.</p></div>';
     const conds = COND.filter(c => p[c.v] > 0);
     if (conds.length) {
-      html += '<table class="price-table"><caption class="sr-only">Discogs suggested prices by condition</caption><thead><tr><th scope="col">Condition</th><th scope="col" class="num">Suggested price</th></tr></thead><tbody>' +
+      html += '<table class="price-table"><caption class="sr-only">Discogs suggested prices by condition</caption><thead><tr><th scope="col">Record condition</th><th scope="col" class="num">Discogs suggested price</th></tr></thead><tbody>' +
         conds.map(c => '<tr' + (c.v === (r.condition || 'vgp') ? ' class="this"' : '') + '><td>' + esc(c.label) + (c.v === (r.condition || 'vgp') ? ' <strong>(yours)</strong>' : '') + '</td><td class="num">' + esc(money(p[c.v])) + '</td></tr>').join('') + '</tbody></table>';
     }
     if (p.forSale || p.anyForSale) html += '<p class="small muted">' + (p.forSale ? plural(p.forSale, 'copy', 'copies') + ' of this pressing for sale on Discogs' + (p.lowest ? ', from ' + money(p.lowest) : '') + '. ' : '') +
       (p.anyForSale && !p.forSale ? plural(p.anyForSale, 'copy', 'copies') + ' of other versions for sale' + (p.anyLowest ? ', from ' + money(p.anyLowest) : '') + '.' : '') + '</p>';
-    if (!o.noMine) {
-      const mine = parseMoney(r.myValue);
-      html += '<div class="fields">' + field({ name: 'myValue', label: 'Your own valuation (optional)', value: r.myValue, placeholder: '$', inputmode: 'decimal', hint: 'If you type a value, it is the one counted in your total. Updating the market value never changes it.' }) +
-        field({ name: 'paid', label: 'What I paid (purchase price)', value: r.paid, placeholder: 'For example: $4 at a yard sale' }) + '</div>' +
-        (r.oldValue ? '<p class="old-word">Value in your old program: <strong>' + esc(r.oldValue) + '</strong></p>' : '') +
-        '<p id="counted" class="small"><strong>Counted in your total:</strong> ' + (mine ? esc(money(mine)) + ' (your own value)' : m ? esc(money(m.amount)) + ' (the market estimate)' : 'nothing yet') + '</p>' +
-        (mine && m ? btn({ action: 'use-market', label: 'Use the market estimate instead of mine', cls: 'small quiet' }) : '');
-    }
+    if (o.noMine) return html;
+    // ---- 2. his own values: kept separate, never changed by an update ----
+    const old = oldValues(r), mine = parseMoney(r.myValue), v = valueInfo(r);
+    html += '<div class="own-values"><h3>Your own values</h3><p class="small muted">Only you change these. Online updates never touch them.</p>' +
+      (r.oldValue ? '<p class="old-word">From your old program: <strong>' + esc(r.oldValue) + '</strong></p>' : '') +
+      '<div class="fields">' +
+      field({ name: 'myValue', label: 'Your listed value (record and sleeve together)', value: r.myValue, placeholder: '$', inputmode: 'decimal', hint: 'When this is filled in, it is the value counted in your total.' + (old.record && old.sleeve ? ' Records from your old program have the record and sleeve added together here.' : '') }) +
+      (r.list === 'wish' ? '' : field({ name: 'sleeveValue', label: 'Your picture sleeve value', value: r.sleeveValue, placeholder: old.sleeve ? 'From your old program: ' + money(old.sleeve) : '$', inputmode: 'decimal', hint: 'Added to the online record price when no online price covers the sleeve.' })) +
+      field({ name: 'paid', label: 'What I paid (purchase price)', value: r.paid, placeholder: 'For example: $4 at a yard sale' }) + '</div>' +
+      '<p id="counted" class="counted">' + countedText(r) + '</p>' +
+      (mine && m ? btn({ action: 'use-market', label: 'Count the online estimate instead of my listed value', cls: 'small quiet' }) : '') + '</div>';
     return html;
+  }
+  function countedText(r) {
+    const v = valueInfo(r);
+    if (!v) return '<strong>Counted in your total:</strong> nothing yet. This record is not valued.';
+    if (v.source === 'mine') return '<strong>Counted in your total:</strong> ' + esc(money(v.amount)) + ', your listed value.';
+    if (v.withSleeve) return '<strong>Counted in your total:</strong> ' + esc(money(v.amount)) + ': the online record price ' + esc(money(market(r).amount)) + ' plus ' + (v.withSleeve.from === 'old' ? 'the picture sleeve value from your old program' : 'your picture sleeve value') + ', ' + esc(money(v.withSleeve.amount)) + '.';
+    const on = onlineInfo(r);
+    return '<strong>Counted in your total:</strong> ' + esc(money(v.amount)) + ', the online estimate' + (on && on.sleeve === 'notFound' ? ' for the record only. No value was found for the picture sleeve: type one above to include it.' : '.');
   }
   function refreshValue() { const b = document.getElementById('value-body'); if (b && S.edit) b.innerHTML = valuationHtml(S.edit.rec); }
 
@@ -668,8 +734,9 @@
     const E = S.edit;
     if (!E) return;
     const r = E.rec;
-    for (const k of ['title', 'artist', 'year', 'label', 'catno', 'country', 'format', 'barcode', 'pressing', 'paid', 'myValue']) if (typeof r[k] === 'string') r[k] = r[k].trim();
+    for (const k of ['title', 'artist', 'year', 'label', 'catno', 'country', 'format', 'barcode', 'pressing', 'paid', 'myValue', 'sleeveValue']) if (typeof r[k] === 'string') r[k] = r[k].trim();
     if (!r.title && !r.artist) { fail('Please type at least the title or the artist, so you can find the record again.'); focusField('title'); return; }
+    if (r.sleeveValue && !parseMoney(r.sleeveValue)) { fail('Your picture sleeve value should be a number, like 15 or $15. Leave it empty if you don’t want one.'); focusField('sleeveValue'); return; }
     if (r.myValue && !parseMoney(r.myValue)) { fail('Your own valuation should be a number, like 25 or $25. Leave it empty if you don’t want one.'); focusField('myValue'); return; }
     if (E.songsText.trim() !== songsToText(r.tracks).trim()) r.tracks = textToSongs(E.songsText);
     if (r.importStatus === 'pending' && r.mbid) r.importStatus = '';
@@ -1008,6 +1075,13 @@
     const paidRs = col.filter(r => parseMoney(r.paid));
     const paidTotal = paidRs.reduce((t, r) => t + parseMoney(r.paid), 0);
     const pct = col.length ? Math.round(valued.length / col.length * 100) : 0;
+    // online estimates, kept apart from his own values
+    const onl = col.map(r => [r, onlineInfo(r)]).filter(x => x[1]);
+    const onlTotal = onl.reduce((t, x) => t + x[1].record.amount, 0);
+    const withSleeve = col.filter(r => r.haveCover === true);
+    const sIncluded = withSleeve.filter(r => { const o = onlineInfo(r); return o && o.sleeve === 'included'; }).length;
+    const sMissing = withSleeve.length - sIncluded;
+    const sMissingOwn = withSleeve.filter(r => { const o = onlineInfo(r); return !(o && o.sleeve === 'included') && sleeveValueOf(r); }).length;
     const top = sortRecords(valued.slice(), 'value').slice(0, 10);
     const none = col.filter(r => amountFor(r) == null);
     const checked = col.filter(r => r.prices && r.prices.checkedAt);
@@ -1017,8 +1091,9 @@
       btn({ action: 'print-list', data: { v: 'value' }, label: 'Print the value list', icon: 'print', cls: 'tall' }) + btn({ action: 'csv', label: 'Save as a spreadsheet', icon: 'sheet', cls: 'tall' }) + '</div></div>' +
       '<div class="stats"><div class="stat feature"><div class="n">' + (valued.length ? esc(money(total)) : 'Not yet valued') + '</div><div class="l">Total estimated value</div></div>' +
       '<div class="stat"><div class="n">' + valued.length.toLocaleString() + ' of ' + col.length.toLocaleString() + '</div><div class="l">records have a value (' + pct + '%)</div><div class="coverage" aria-hidden="true"><div style="width:' + pct + '%"></div></div></div>' +
-      '<div class="stat"><div class="n">' + esc(money(mineTotal) || '$0') + '</div><div class="l">from your own values (' + plural(mineRs.length, 'record') + ')</div></div>' +
-      '<div class="stat"><div class="n">' + esc(money(total - mineTotal) || '$0') + '</div><div class="l">from Discogs estimates (' + plural(valued.length - mineRs.length, 'record') + ')</div></div>' +
+      '<div class="stat"><div class="n">' + esc(money(mineTotal) || '$0') + '</div><div class="l">your listed values (' + plural(mineRs.length, 'record') + ')</div></div>' +
+      '<div class="stat"><div class="n">' + esc(money(total - mineTotal) || '$0') + '</div><div class="l">counted from online estimates, for records without your own value (' + plural(valued.length - mineRs.length, 'record') + ')</div></div>' +
+      '<div class="stat"><div class="n">' + esc(onl.length ? money(onlTotal) : 'None yet') + '</div><div class="l">online estimates for all records that have one (' + plural(onl.length, 'record') + '), shown for comparison only</div></div>' +
       (paidRs.length ? '<div class="stat"><div class="n">' + esc(money(paidTotal)) + '</div><div class="l">what you paid (' + plural(paidRs.length, 'record') + ' with a price)</div></div>' : '') + '</div>' +
       '<p class="muted" style="margin-bottom:var(--s4)">The total only counts records that have a value. ' + plural(none.length, 'record') + (none.length === 1 ? ' is' : ' are') + ' not valued yet, so the real value of the collection is higher. ' +
       'Values are estimates to guide you, not guaranteed selling prices.</p>';
@@ -1031,7 +1106,13 @@
       '<div class="row">' + btn({ action: 'val-run', data: { v: 'missing' }, label: 'Value the ' + plural(missingIds.length, 'record') + ' with no value', icon: 'refresh', cls: 'primary tall', disabled: !missingIds.length || (J && !J.done) }) +
       btn({ action: 'val-run', data: { v: 'all' }, label: 'Update every record, oldest first', icon: 'refresh', cls: 'tall', disabled: J && !J.done }) + '</div>' +
       '<p class="small muted">Valuing the records with no value takes ' + minutes(missingIds.length * 4 / 60) + '. You can stop at any time and carry on another day.</p>', { id: 'c-upd' });
-    html += '<div style="height:var(--s4)"></div>' + card('Most valuable records', top.length ? '<div class="toplist">' + top.map((r, i) => '<button type="button" data-action="open-rec-from-value" data-id="' + attr(r.id) + '"><span class="rank">' + (i + 1) + '</span>' + coverImg(r, 'cover') +
+    if (withSleeve.length) html += '<div style="height:var(--s4)"></div>' + card('Picture sleeves',
+      '<p>' + plural(withSleeve.length, 'record') + ' have their picture sleeve. For <strong>' + sIncluded.toLocaleString() + '</strong>, the online price includes the sleeve (Discogs lists the record with it).</p>' +
+      (sMissing ? '<p class="check-note">For ' + plural(sMissing, 'record') + ', no online price was found for the picture sleeve. Online prices for those are for the record alone. ' +
+        (sMissingOwn ? sMissingOwn.toLocaleString() + ' of them have a picture sleeve value from you or your old program, which is added to the online record price when there is no listed value. ' : '') +
+        'There is no reliable free source that prices picture sleeves on their own, so for the rest, a value you type on the record is the best guide.</p>' +
+        '<div class="row">' + btn({ action: 'show-sleevenoprice', label: 'Show the picture sleeves with no online price', icon: 'search' }) + '</div>' : ''), { id: 'c-sleeves' }) +
+      '<div style="height:var(--s4)"></div>' + card('Most valuable records', top.length ? '<div class="toplist">' + top.map((r, i) => '<button type="button" data-action="open-rec-from-value" data-id="' + attr(r.id) + '"><span class="rank">' + (i + 1) + '</span>' + coverImg(r, 'cover') +
       '<span><strong>' + esc(r.title) + '</strong><br><span class="muted">' + esc([r.artist, r.year].filter(Boolean).join(' · ')) + '</span></span><span class="money"><strong>' + esc(money(amountFor(r))) + '</strong><br><span class="small muted">' + (valueInfo(r).source === 'mine' ? 'your value' : 'estimate') + '</span></span></button>').join('') + '</div>' : '<p class="muted">No records have a value yet.</p>', { id: 'c-top' });
     if (none.length) html += '<div style="height:var(--s4)"></div>' + card('Not yet valued', '<p>' + plural(none.length, 'record') + (none.length === 1 ? ' has' : ' have') + ' no value yet. You can value them all with the button above, or type your own value on any record.</p><div class="row">' +
       btn({ action: 'show-novalue', label: 'Show the records with no value', icon: 'search' }) + '</div>', { id: 'c-none' });
@@ -1070,10 +1151,11 @@
   function csv() {
     const cell = v => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const head = ['Artist', 'Title', 'Year', 'Label', 'Catalog number', 'Barcode', 'Country', 'Format', 'Pressing', 'List', 'Condition', 'Have picture sleeve', 'Sleeve condition',
-      'Value counted (USD)', 'Value source', 'My own value', 'Discogs estimate', 'Value checked', 'What I paid', 'Billboard peak', 'Billboard chart history', 'Type of music', 'Where I got it', 'Who from', 'Memories', 'Notes', 'Added'];
+      'Value counted (USD)', 'Value source', 'My own value', 'My picture sleeve value', 'Old program value', 'Online record estimate', 'Online price includes picture sleeve', 'Value checked', 'What I paid', 'Billboard peak', 'Billboard chart history', 'Type of music', 'Where I got it', 'Who from', 'Memories', 'Notes', 'Added'];
     const rows = S.records.map(r => { const v = valueInfo(r), m = market(r); return [r.artist, r.title, r.year, r.label, r.catno, r.barcode, r.country, r.format, r.pressing,
       r.list === 'wish' ? 'Wish list' : 'My collection', condLabel(r.condition), r.haveCover === true ? 'Yes' : r.haveCover === false ? 'No' : '',
-      r.sleeveCondition ? condLabel(r.sleeveCondition) : '', v ? v.amount : '', v ? (v.source === 'mine' ? 'My value' : 'Discogs') : 'Not yet valued', parseMoney(r.myValue) || '', m ? m.amount : '',
+      r.sleeveCondition ? condLabel(r.sleeveCondition) : '', v ? v.amount : '', v ? (v.source === 'mine' ? 'My value' : v.withSleeve ? 'Discogs record + my sleeve value' : 'Discogs') : 'Not yet valued', parseMoney(r.myValue) || '', parseMoney(r.sleeveValue) || '', r.oldValue || '', m ? m.amount : '',
+      (() => { const o = onlineInfo(r); return !o ? '' : o.sleeve === 'included' ? 'Yes' : o.sleeve === 'notFound' ? 'No, record only' : o.sleeve === 'notHave' ? 'No sleeve' : ''; })(),
       r.prices && r.prices.checkedAt ? dateText(r.prices.checkedAt) : '', r.paid, r.chartPeak, r.chart, r.musicType, r.memWhere, r.memWho, r.memories, r.notes, dateText(r.addedAt)]; });
     return [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
   }
@@ -1411,6 +1493,7 @@
     },
     'open-full': el => openRecord(el.dataset.id),
     'open-rec-from-value': el => openRecord(el.dataset.id, { from: 'value' }),
+    'show-sleevenoprice': () => { S.br.collection = { ...freshBr(), filter: 'sleevenoprice' }; go('collection'); },
     'show-novalue': () => { S.br.collection = { ...freshBr(), filter: 'novalue' }; go('collection'); },
     'back': () => go(S.from || 'collection', { keepScroll: true }),
     'enlarge': el => viewer(el.dataset.url, el.dataset.cap),
@@ -1470,7 +1553,7 @@
     'update-value': () => updateOneValue(),
     'use-market': async () => {
       const E = S.edit; if (!E) return;
-      if (!(await confirmBox('Clear your own value and count the market estimate instead?', 'Yes, use the estimate', 'No, keep my value', { safeFirst: true }))) return;
+      if (!(await confirmBox('Clear your listed value and count the online estimate instead? You can type it back in at any time.', 'Yes, use the estimate', 'No, keep my value', { safeFirst: true }))) return;
       E.rec.myValue = ''; markDirty(); refreshValue();
     },
     'find-online': () => findOnline(),
@@ -1660,10 +1743,7 @@
     if (t.dataset && t.dataset.f && S.edit) {
       if (t.dataset.f === 'songs') S.edit.songsText = t.value; else S.edit.rec[t.dataset.f] = t.value;
       markDirty();
-      if (t.dataset.f === 'myValue') {
-        const c = document.getElementById('counted'), m = market(S.edit.rec), mine = parseMoney(t.value);
-        if (c) c.innerHTML = '<strong>Counted in your total:</strong> ' + (mine ? esc(money(mine)) + ' (your own value)' : m ? esc(money(m.amount)) + ' (the market estimate)' : 'nothing yet');
-      }
+      if (t.dataset.f === 'myValue' || t.dataset.f === 'sleeveValue') { const c = document.getElementById('counted'); if (c) c.innerHTML = countedText(S.edit.rec); }
     }
   });
   view.addEventListener('change', async e => {

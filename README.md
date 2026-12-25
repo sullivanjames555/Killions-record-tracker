@@ -7,7 +7,7 @@ Version 2 is designed for an 80-year-old collector: large Atkinson Hyperlegible 
 - **My Collection** is the home page: summary cards (records owned, total estimated value, missing picture sleeves, wish list), one big search, a *Show* filter, sorting, grid or list layout, and an optional preview panel. The layout, sort and preview choices are remembered.
 - **Add a Record** in three steps (Find, Confirm, Save): search by name, catalog number or barcode (a USB barcode reader works too), check *Is this your record?* with the details side by side, then save with only the details you know. *Enter it myself* takes your own photos of the sleeve and label. Photos can't look a record up by themselves. Adding a record you already have asks first.
 - **Record page**: large front and back pictures (click to enlarge), your own photo gallery kept apart from pictures found online, picture sleeve and sleeve condition, record condition in plain words with the standard grade, value, all the details, songs, **My memories** (where I got it, who from, memories) and notes. Nothing changes until *Save changes*, and leaving with unsaved changes asks first.
-- **Values**: the estimated market value (Discogs), your own valuation, what you paid, the source and the date checked are all shown separately. A record with no price says *Not yet valued*, never $0. Totals only count valued records and say how many are not valued yet. Updating never touches your own value, and a failed or empty update keeps the last known value.
+- **Values**: the online estimate (Discogs) and his own values are kept in separate places. The online part says whether a record price was found and whether the picture sleeve is priced too: when the Discogs listing is for the record with its picture sleeve, the price includes it; otherwise it says plainly that no online price was found for the sleeve (there is no reliable free source that prices sleeves alone). His own values are his listed value, a separate picture sleeve value (his old program's sleeve values are shown), and what he paid; updates never change them. Without a listed value, the total counts the online record price plus his sleeve value. A record with no price says *Not yet valued*, never $0. Totals only count valued records and say how many are not valued yet. Updating never touches your own value, and a failed or empty update keeps the last known value.
 - **Collection Value**: totals, coverage, most valuable records, value the unvalued records or update all of them (resumable), print, PDF or spreadsheet.
 - **Missing Sleeves** and **Wish List** pages, each printable as a checklist.
 - **Safety**: removing a record can be undone for 30 days; a copy of the record list is kept inside the program each day (two weeks); and an **automatic daily backup file (.zip)** with all pictures goes to a folder you choose on the computer. Restoring always keeps a safety copy first. Problems stay on screen until closed.
@@ -34,7 +34,7 @@ To publish a release: on GitHub open **Releases → Draft a new release**, type 
 2. Unzip this folder somewhere, for example `Documents\record-shelf`.
 3. Double-click **`Build-Installer.bat`**.
    The first run downloads the building blocks (a few minutes), runs the self-tests, then builds the installer.
-4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.1.1.exe`**.
+4. When it finishes, the `dist` folder opens with **`Killions-Record-Shelf-Setup-2.2.0.exe`**.
 
 That one installer works on Windows 8, 8.1, 10 and 11, in both 32-bit and 64-bit versions.
 
@@ -42,7 +42,7 @@ To try the program without installing it, double-click **`Try-Without-Installing
 
 ## 2. Install it on the record collector's computer
 
-Copy `Killions-Record-Shelf-Setup-2.1.1.exe` over (on a USB stick, for example) and double-click it.
+Copy `Killions-Record-Shelf-Setup-2.2.0.exe` over (on a USB stick, for example) and double-click it.
 It installs without asking any questions, puts **Killion's Record Shelf** on the desktop and in the Start menu, and opens it.
 
 **"Windows protected your PC"**: Windows shows this for any program that isn't code-signed. Click **More info** and then **Run anyway**.

@@ -310,6 +310,15 @@ const MB_RELEASE = {
     await assert.rejects(fresh.restoreZip(path.join(out, "Killion's Record Shelf backup 2020-01-04.zip")), /not a backup/);
   });
 
+  await t('spots Discogs releases that come with a picture sleeve', () => {
+    assert.strictEqual(L.listsPictureSleeve({ formats: [{ name: 'Vinyl', descriptions: ['7"', '45 RPM', 'Single'], text: 'Picture Sleeve' }] }), true);
+    assert.strictEqual(L.listsPictureSleeve({ formats: [{ descriptions: ['7"'] }], notes: 'Issued in a P/S.' }), true);
+    assert.strictEqual(L.listsPictureSleeve({ formats: [{ descriptions: ['7"', 'Single'] }], notes: 'Company sleeve.' }), false);
+    const r = sanitizeRecord({ title: 'A', sleeveValue: '15', prices: { vgp: 9, sleeve: 'yes' } });
+    assert.strictEqual(r.prices.sleeve, 'yes');
+    assert.strictEqual(r.sleeveValue, '15');
+  });
+
   await t('his photo from an older version moves in front; online pictures stay separate', () => {
     const r = sanitizeRecord({ title: 'A', coverFront: 'mine.jpg', coverSource: 'photo', coverBack: 'online-back.jpg', photos: ['two.jpg'], userPhoto: 'old.jpg' });
     assert.deepStrictEqual(r.photos, ['old.jpg', 'mine.jpg', 'two.jpg']);
