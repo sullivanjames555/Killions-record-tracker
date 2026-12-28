@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('shelf', {
   details: mbid => call('lookup:details', mbid),
   prices: rec => call('lookup:prices', rec),
   fetchCover: rec => call('lookup:cover', rec),
+  findListen: rec => call('lookup:listen', rec),
+  listenFiles: (id, title) => call('lookup:listenFiles', id, title),
   saveSettings: s => call('settings:save', s),
   testDiscogs: () => call('discogs:test'),
   openLog: () => call('open:log'),

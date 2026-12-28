@@ -385,4 +385,4 @@ function parseIdentify(reply) {
   return { artist: s(o.artist), title: s(o.title), year: s(o.year), label: s(o.label), catno: s(o.catalog_number), barcode: s(o.barcode), confidence: s(o.confidence) || 'low' };
 }
 
-module.exports = { listsPictureSleeve, TYPES, fitsType, setPacing, request, search, details, coverUrls, download, discogsFind, prices, testDiscogs, identifyPhoto, parseIdentify, buildQuery, mapRelease, msToTime, GRADES };
+module.exports = { getJSON, listsPictureSleeve, TYPES, fitsType, setPacing, request, search, details, coverUrls, download, discogsFind, prices, testDiscogs, identifyPhoto, parseIdentify, buildQuery, mapRelease, msToTime, GRADES };

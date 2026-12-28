@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { Store } = require('./src/store');
+const Listen = require('./src/listen');
 const lookup = require('./src/lookup');
 
 let win = null;
@@ -263,6 +264,9 @@ function registerIpc() {
   });
 
   // Sleeve pictures: the Cover Art Archive first, then the Discogs picture if there is a key.
+  // Full-length songs from the Internet Archive (no account or key needed)
+  handle('lookup:listen', rec => Listen.search(rec, url => lookup.getJSON(url)));
+  handle('lookup:listenFiles', (id, title) => Listen.files(id, title, url => lookup.getJSON(url)));
   handle('lookup:cover', async rec => {
     rec = rec || {};
     const out = { coverFront: '', coverBack: '', frontUrl: '', backUrl: '', discogsId: rec.discogsId || '' };

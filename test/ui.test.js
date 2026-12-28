@@ -11,7 +11,7 @@ const assert = require('assert');
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !/invalid\.example|ERR_NAME_NOT_RESOLVED|ERR_FILE_NOT_FOUND|ERR_TUNNEL_CONNECTION_FAILED/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !/invalid\.example|ERR_NAME_NOT_RESOLVED|ERR_FILE_NOT_FOUND|ERR_TUNNEL_CONNECTION_FAILED|archive\.org/.test(m.text())) errors.push('console: ' + m.text()); });
   page.on('dialog', d => { errors.push('browser dialog: ' + d.message()); d.dismiss(); });
   await page.addInitScript({ path: path.join(__dirname, 'ui-mock.js') });
   await page.goto('file://' + path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -110,12 +110,32 @@ const assert = require('assert');
   assert.ok(R.firstPic.includes('Your photo'), 'his photo is shown first');
   R.thumbs = await page.$$eval('#pics .thumb span', t => t.map(x => x.textContent));
   assert.deepStrictEqual(R.thumbs, ['Yours', 'Online', 'Online']);
+  await page.waitForSelector('#play-btn');
+  R.listen = await page.textContent('#listen-body .listen-found');
+  assert.ok(R.listen.includes('Midnight Harbor'));
+  await page.click('[data-action="listen-keep"]');
+  await page.waitForSelector('#listen-body .found.yes');
+  await page.evaluate(() => document.getElementById('c-listen').scrollIntoView());
+  await shot('05c-listen');
+  await page.evaluate(() => window.scrollTo(0, 0));
   await full('05b-record-chart-gallery');
   await page.click('#pics .thumb >> nth=1');
   assert.ok((await page.textContent('#pics .cap .badge')).includes('Found online'));
   await page.click('[data-action="back"]');
   await page.selectOption('#filter', 'all');
   await page.click('.rcard:has-text("Copper Canyon")');
+
+  // ---- listen: several recordings found, he picks one ----
+  await page.click('[data-action="back"]');
+  await page.click('.rcard:has-text("Three Rivers Blues")');
+  await page.waitForSelector('[data-action="listen-pick"]');
+  await page.click('[data-action="listen-pick"] >> nth=1');
+  await page.waitForSelector('#play-btn');
+  R.listenPicked = await page.textContent('#listen-body .listen-found');
+  assert.ok(R.listenPicked.includes('Big Earl Mason Trio'));
+  await page.click('[data-action="back"]');
+  await page.click('.rcard:has-text("Copper Canyon")');
+  await page.waitForFunction(() => /No full recording/.test(document.getElementById('listen-body').textContent));
 
   // ---- remove and undo ----
   await page.click('[data-action="delete"]');

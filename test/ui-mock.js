@@ -32,6 +32,10 @@
     chooseBackupDir: async () => ({ dir: 'E:\\Backups', sameDrive: true }),
     zipBackupNow: async () => { await wait(200); const st = { at: new Date().toISOString(), file: settings.backupDir + "\\Killion's Record Shelf backup 2026-12-24.zip", bytes: 1000, records: records.length }; settings.backupStatus = st; return st; },
     restoreZip: async () => records.length,
+    findListen: async r => { await wait(300); if (/midnight harbor/i.test(r.title)) return [{ id: 'ia_midnight_harbor', title: 'Midnight Harbor', artist: 'The Velvet Tides', date: '1967', from78: false, score: 95 }];
+      if (/three rivers/i.test(r.title)) return [{ id: 'ia_trb1', title: 'Three Rivers Blues', artist: 'Earl Mason', date: '1959', score: 72 }, { id: 'ia_trb2', title: 'Three Rivers Blues', artist: 'Big Earl Mason Trio', date: '1960', from78: true, score: 70 }];
+      return []; },
+    listenFiles: async id => { await wait(200); return [{ name: 'a.mp3', title: id.includes('trb') ? 'Three Rivers Blues' : 'Midnight Harbor', length: 178, url: 'https://archive.org/download/' + id + '/a.mp3' }, { name: 'b.mp3', title: 'Last Ferry Home', length: 201, url: 'https://archive.org/download/' + id + '/b.mp3' }]; },
     saveImage: async d => ({ name: 'img' + (n++) + '.jpg', url: d }),
     search: async q => { await wait(150);
       const want = JSON.stringify(q).toLowerCase();

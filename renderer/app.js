@@ -334,6 +334,7 @@
     if (v === 'add' && S.view !== 'add' && !o.keepAdd) { ticket++; S.add = freshAdd(); S.edit = null; if (o.list) S.add.list = o.list; }
     if (v !== 'add') ticket++;
     stopSpeaking();
+    document.querySelectorAll('audio').forEach(a => { try { a.pause(); } catch (e) { /* none */ } });
     if (v !== S.view) { S.notices = S.notices.filter(n => n.sticky); renderNotices(); }
     S.view = v;
     render();
@@ -666,6 +667,102 @@
       f('chart', 'Billboard chart history', 'For example: peaked at #12; entered the Top 40 July 1958', true);
     return '<div class="fields">' + (part === 'main' ? main : part === 'rest' ? rest : main + rest) + '</div>';
   }
+  // ---------- Listen: full songs from the Internet Archive, and links to hear it elsewhere ----------
+  const mmss = s => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const songTitleOf = r => String(r.title || '').replace(/\s*\/.*$/, '').trim();
+  function listenLinks(r) {
+    const q = encodeURIComponent([r.artist, songTitleOf(r)].filter(Boolean).join(' '));
+    return '<div class="label" style="margin-top:var(--s2)">Hear it somewhere else (opens your web browser)</div><div class="row">' +
+      btn({ action: 'open', data: { url: 'https://www.youtube.com/results?search_query=' + q }, label: 'YouTube', icon: 'search', cls: 'small' }) +
+      btn({ action: 'open', data: { url: 'https://open.spotify.com/search/' + q }, label: 'Spotify', cls: 'small' }) +
+      btn({ action: 'open', data: { url: 'https://music.apple.com/us/search?term=' + q }, label: 'Apple Music', cls: 'small' }) +
+      btn({ action: 'open', data: { url: 'https://archive.org/search?query=' + q + '&and%5B%5D=mediatype%3A%22audio%22' }, label: 'Internet Archive', cls: 'small' }) + '</div>';
+  }
+  function listenHtml(r) {
+    const E = S.edit, L = E && E.listen;
+    if (!L || L.stage === 'idle') return '<p>Hear the whole song, played from the original record where it has been preserved.</p>' +
+      '<div class="row">' + btn({ action: 'listen-find', label: 'Find the full song', icon: 'speaker', cls: 'primary tall' }) + '</div>' + listenLinks(r);
+    if (L.stage === 'searching') return '<div class="row"><span class="disc mini" aria-hidden="true"></span><span>Looking for the full song on the Internet Archive…</span></div>' + listenLinks(r);
+    if (L.stage === 'none') return '<p><strong>No full recording of this song was found free to play.</strong> The Internet Archive has a great many old records, but not every one. Try the buttons below.</p>' +
+      '<div class="row">' + btn({ action: 'listen-find', label: 'Look again', icon: 'refresh', cls: 'small' }) + '</div>' + listenLinks(r);
+    if (L.stage === 'error') return '<p class="check-note">The song couldn’t be looked up just now: ' + esc(L.msg) + '</p><div class="row">' + btn({ action: 'listen-find', label: 'Try again', icon: 'refresh', cls: 'small' }) + '</div>' + listenLinks(r);
+    if (L.stage === 'choose') return '<p><strong>Which recording is it?</strong> Pick the one by the right artist. You only have to choose once.</p><div class="matches">' +
+      L.matches.map((m, i) => '<button type="button" class="match" data-action="listen-pick" data-i="' + i + '"><span class="ph listen-ph" aria-hidden="true">▶</span><span><span class="mt">' + esc(m.title) + '</span><br><span class="mm">' +
+        esc([m.artist, (m.date || '').slice(0, 4)].filter(Boolean).join(' · ')) + (m.from78 ? ' · 78 rpm transfer' : '') + '</span></span><span class="pick">Choose ›</span></button>').join('') +
+      '</div><div class="row">' + btn({ action: 'listen-none', label: 'None of these', cls: 'small quiet' }) + '</div>' + listenLinks(r);
+    // ready to play
+    const t = L.tracks[L.trackIdx] || L.tracks[0];
+    const saved = r.listenId === L.pick.id && r.listenFile === t.name;
+    return '<p class="listen-found">Full recording: <strong>' + esc(t.title) + '</strong>' + (L.pick.artist ? ' by ' + esc(L.pick.artist) : '') + (L.pick.date ? ' (' + esc(L.pick.date.slice(0, 4)) + ')' : '') +
+      (L.pick.from78 ? ' <span class="badge ref">transferred from the original 78</span>' : '') + '</p>' +
+      '<div class="player-row"><button type="button" class="btn gold tall play-btn" data-action="listen-play" id="play-btn" aria-label="Play the song">▶ <span>Play the song</span></button>' +
+      '<span class="play-time" id="play-time">' + (t.length ? '0:00 / ' + mmss(t.length) : '') + '</span></div>' +
+      '<audio id="player" preload="none" src="' + attr(t.url) + '"></audio>' +
+      '<div class="seek"><input type="range" id="seek" min="0" max="' + Math.round(t.length || 180) + '" value="0" step="1" aria-label="Move through the song"></div>' +
+      (L.tracks.length > 1 ? '<div class="label">Songs on this record</div>' + choices({ label: 'Songs on this record', action: 'listen-track', value: L.trackIdx, options: L.tracks.slice(0, 6).map((x, i) => ({ v: i, label: x.title, desc: x.length ? mmss(x.length) : '' })) }) : '') +
+      '<div class="row">' + (saved ? '<span class="found yes">✓ Remembered for this record</span>' : btn({ action: 'listen-keep', label: 'Yes, this is the right recording', icon: 'check', cls: 'small primary' })) +
+      ((L.matches || []).length > 1 ? btn({ action: 'listen-choose', label: 'Choose a different recording', cls: 'small' }) : btn({ action: 'listen-find', label: 'Look for other recordings', cls: 'small' })) +
+      btn({ action: 'open', data: { url: 'https://archive.org/details/' + encodeURIComponent(L.pick.id) }, label: 'Open on the Internet Archive', cls: 'small quiet' }) + '</div>' +
+      '<p class="small muted">Played free from the Internet Archive (archive.org). Old records can crackle a little: this is how the original disc sounds.</p>' + listenLinks(r);
+  }
+  function refreshListen() { const b = document.getElementById('listen-body'); if (b && S.edit) { b.innerHTML = listenHtml(S.edit.rec); wirePlayer(); } }
+  function wirePlayer() {
+    const a = document.getElementById('player'), b = document.getElementById('play-btn'), tm = document.getElementById('play-time'), sk = document.getElementById('seek');
+    if (!a || !b || a.dataset.wired) return;
+    a.dataset.wired = '1';
+    const label = () => { const on = !a.paused && !a.ended; b.querySelector('span').textContent = on ? 'Pause' : (a.currentTime > 0 && !a.ended ? 'Carry on playing' : 'Play the song'); b.firstChild.textContent = on ? '❚❚ ' : '▶ '; b.setAttribute('aria-label', on ? 'Pause the song' : 'Play the song'); };
+    a.addEventListener('play', label); a.addEventListener('pause', label); a.addEventListener('ended', label);
+    a.addEventListener('waiting', () => { if (tm) tm.textContent = 'Loading…'; });
+    a.addEventListener('loadedmetadata', () => { if (sk && isFinite(a.duration)) sk.max = Math.round(a.duration); });
+    a.addEventListener('timeupdate', () => { if (tm) tm.textContent = mmss(a.currentTime) + ' / ' + mmss(isFinite(a.duration) ? a.duration : Number(sk && sk.max)); if (sk && !sk.matches(':active')) sk.value = Math.round(a.currentTime); });
+    a.addEventListener('error', () => { if (tm) tm.textContent = 'The song couldn’t be played. Check the internet connection.'; label(); });
+    if (sk) sk.addEventListener('input', () => { try { a.currentTime = Number(sk.value); } catch (e) { /* not loaded yet */ } });
+  }
+  async function findListen(force) {
+    const E = S.edit; if (!E) return;
+    const r = E.rec;
+    if (!songTitleOf(r)) { E.listen = { stage: 'none' }; refreshListen(); return; }
+    E.listen = { stage: 'searching' }; refreshListen();
+    userLookup();
+    try {
+      // a recording he chose before plays straight away
+      if (r.listenId && !force) {
+        const tracks = await api.listenFiles(r.listenId, songTitleOf(r));
+        if (S.edit !== E) return;
+        if (tracks.length) {
+          const i = Math.max(0, tracks.findIndex(t => t.name === r.listenFile));
+          E.listen = { stage: 'ready', pick: { id: r.listenId, title: r.listenTitle || tracks[i].title, artist: r.artist, date: '' }, tracks, trackIdx: i, matches: [] };
+          refreshListen(); return;
+        }
+      }
+      const matches = await api.findListen({ title: r.title, artist: r.artist, year: r.year });
+      if (S.edit !== E) return;
+      if (!matches.length) { E.listen = { stage: 'none' }; refreshListen(); return; }
+      if (matches[0].score >= 88 && !force) return pickListen(matches, 0);
+      E.listen = { stage: 'choose', matches }; refreshListen();
+    } catch (e) { if (S.edit === E) { E.listen = { stage: 'error', msg: e.message }; refreshListen(); } }
+  }
+  async function pickListen(matches, i) {
+    const E = S.edit; if (!E) return;
+    E.listen = { stage: 'searching' }; refreshListen();
+    try {
+      const tracks = await api.listenFiles(matches[i].id, songTitleOf(E.rec));
+      if (S.edit !== E) return;
+      if (!tracks.length) { const rest = matches.filter((_, k) => k !== i); E.listen = rest.length ? { stage: 'choose', matches: rest } : { stage: 'none' }; refreshListen(); return; }
+      E.listen = { stage: 'ready', pick: matches[i], tracks, trackIdx: 0, matches };
+      refreshListen();
+    } catch (e) { if (S.edit === E) { E.listen = { stage: 'error', msg: e.message }; refreshListen(); } }
+  }
+  async function keepListen() {
+    const E = S.edit; if (!E || !E.listen || E.listen.stage !== 'ready') return;
+    const L = E.listen, t = L.tracks[L.trackIdx];
+    const upd = { listenId: L.pick.id, listenFile: t.name, listenTitle: t.title };
+    Object.assign(E.rec, upd);
+    const stored = byId(E.rec.id);
+    if (stored) { try { await saveRec({ ...stored, ...upd }); } catch (e) { fail('That couldn’t be remembered: ' + e.message); } }
+    refreshListen(); toast('Remembered. It will play straight away next time.');
+  }
+
   // Billboard chart history from your old program, shown where he will see it.
   function chartHtml(r) {
     const n = Number(r.chartPeak);
@@ -710,6 +807,7 @@
       (wish ? '<div class="banner"><span><strong>Found this record?</strong> Move it to your collection.</span>' + btn({ action: 'got-it', label: 'I got it! Move it to my collection', icon: 'check', cls: 'gold tall' }) + '</div>' : '') +
       '<div class="rec-grid"><aside class="rec-side" id="pics" aria-label="Pictures">' + picsHtml(r) + '</aside><div class="rec-main">' +
       chartHtml(r) +
+      card('Listen', '<div id="listen-body" aria-live="polite">' + listenHtml(r) + '</div>', { id: 'c-listen' }) +
       (wish ? '' : card('Picture sleeve', '<div id="sleeve-body">' + sleeveHtml(r) + '</div>', { id: 'c-sleeve' }) + card('Record condition', conditionHtml(r), { id: 'c-cond' })) +
       card('Value', '<div id="value-body">' + valuationHtml(r) + '</div>', { id: 'c-value' }) +
       card('About this record', aboutFields(r) + '<div class="row">' + btn({ action: 'find-online', label: r.mbid ? 'Look it up online again' : 'Find this record online', icon: 'search' }) + '</div>' +
@@ -722,6 +820,9 @@
         btn({ action: 'delete', label: 'Remove this record', icon: 'trash', cls: 'danger' }) + '</div>' +
         '<p class="small muted">' + (r.addedAt ? 'Added ' + esc(dateText(r.addedAt)) + '. ' : '') + 'A removed record can be brought back with Undo for 30 days.</p>', { id: 'c-move' }) +
       '</div></div>' + saveBar('Save changes', 'Undo changes');
+    // look for the full song straight away (records still waiting for their first look-up are left until then)
+    if (!E.listen) { E.listen = { stage: 'idle' }; if (r.listenId || r.importStatus !== 'pending') setTimeout(() => { if (S.edit === E && E.listen.stage === 'idle') findListen(false); }, 300); }
+    else wirePlayer();
   }
   function saveBar(saveLabel, undoLabel, extra) {
     const E = S.edit;
@@ -760,7 +861,7 @@
         toast(saved.list === 'wish' ? 'Added to your wish list' : 'Added to your collection');
         openRecord(saved.id, { from: saved.list === 'wish' ? 'wish' : 'collection' });
       } else {
-        S.edit = { rec: clone(saved), isNew: false, dirty: false, songsText: songsToText(saved.tracks) };
+        S.edit = { rec: clone(saved), isNew: false, dirty: false, songsText: songsToText(saved.tracks), listen: E.listen };
         const y = window.scrollY; renderRecord(); updateNav(); window.scrollTo(0, y);
         toast('Your changes are saved');
       }
@@ -1551,6 +1652,13 @@
       openRecord(E.rec.id, { from: S.from });
     },
     'update-value': () => updateOneValue(),
+    'listen-find': () => findListen(true),
+    'listen-pick': el => pickListen(S.edit.listen.matches, Number(el.dataset.i)),
+    'listen-none': () => { S.edit.listen = { stage: 'none' }; refreshListen(); },
+    'listen-choose': () => { S.edit.listen = { stage: 'choose', matches: S.edit.listen.matches }; refreshListen(); },
+    'listen-keep': () => keepListen(),
+    'listen-track': el => { const L = S.edit.listen; L.trackIdx = Number(el.dataset.v); refreshListen(); const a = document.getElementById('player'); if (a) a.play().catch(() => {}); },
+    'listen-play': () => { const a = document.getElementById('player'); if (!a) return; stopSpeaking(); if (a.paused || a.ended) a.play().catch(e => fail('The song couldn’t be played: ' + e.message)); else a.pause(); },
     'use-market': async () => {
       const E = S.edit; if (!E) return;
       if (!(await confirmBox('Clear your listed value and count the online estimate instead? You can type it back in at any time.', 'Yes, use the estimate', 'No, keep my value', { safeFirst: true }))) return;
